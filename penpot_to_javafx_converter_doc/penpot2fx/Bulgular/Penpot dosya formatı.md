@@ -38,3 +38,9 @@ Birim dönüşümlü şekillerde compact düzen `points`'i yazmaz ve okurken `se
 - **Board küçük resimleri tam çözünürlükte:** 1800x1340 board → 1800x1340 RGBA PNG. Görsel test için referans olarak kullanılabilir (bkz. [[Kullanıcıdan Beklenenler]]). Çekince: dosyanın son kaydedildiği andaki çizimi gösterir.
 - Fontlar: Karla, Poppins, Work Sans, Plus Jakarta Sans, Trocchi, DM Sans, DM Mono. Paketle gelmiyor (SPEC 2.3 doğrulandı).
 - Token dosyalarında set adları `/` içerir (`Toggle/Global`). Göndermeler etkin setler üzerinden çözülüyor; Variant dosyasında 787 etkin token, döngü ya da eksik gönderme yok.
+
+## Bileşen varyantları (Stage 2)
+- Varyant bileşen kaydı: `variantId` (aynı varyant kümesindeki bileşenlerde ortak) ve `variantProperties: [{"name": ..., "value": ...}]`. Bileşen adı küme adıdır (`Basic`), `path` grup yoludur.
+- "Variant examples v1" örneğinde 365 varyant bileşen var. Özellik adları küçük harfli: `type` 242, `size` 175, `theme` 156, `state` 142 ... `state` değerleri Ek A kural 8'deki etkileşim durumlarıdır (default, hover, pressed, disabled, focus).
+- Sonuç: ADR-005'teki `status` enum'u varyant değerlerinden çıkarılırken bu etkileşim durumları ayıklanır → [[ADR-007 Anlam katmanı ve IR]].
+- Bileşen yolları katman adında ` / ` ile görünür (`Inputs / search`, `Buttons / toggle`): bunlar rol değildir.
