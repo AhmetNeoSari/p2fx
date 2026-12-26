@@ -39,7 +39,7 @@ def design_checks(analysis: Analysis) -> Diagnostics:
             _check_name(out, page, shape)
             if (
                 shape.interactions
-                and shape.id not in assignments
+                and (page.id, shape.id) not in assignments
                 and DEFAULT_NAME_RE.match(shape.name)
             ):
                 out.warn(
@@ -108,19 +108,21 @@ def _check_screen(out: Diagnostics, analysis: Analysis, page: Page, board: Shape
     for shape in page.walk(board):
         children = page.children(shape)
         if shape.type == "frame" and children and shape.layout is None:
-            role = assignments.get(shape.id)
+            role = assignments.get((page.id, shape.id))
             if role is None or role.role in CONTAINER_ROLES:
                 no_layout.append(shape)
         # separate rect + text stacked to look like a control (guess: report only)
         rects = [
             c
             for c in children
-            if c.type in ("rect", "frame") and not page.children(c) and c.id not in assignments
+            if c.type in ("rect", "frame")
+            and not page.children(c)
+            and (page.id, c.id) not in assignments
         ]
-        texts = [c for c in children if c.type == "text" and c.id not in assignments]
+        texts = [c for c in children if c.type == "text" and (page.id, c.id) not in assignments]
         for rect in rects:
             inside = [t for t in texts if _inside(t.selrect, rect.selrect)]
-            if inside and shape.id not in assignments:
+            if inside and (page.id, shape.id) not in assignments:
                 out.info(
                     "separate-rect-text",
                     f"'{rect.name}' ile '{inside[0].name}' üst üste duruyor; bir kontrol gibi "

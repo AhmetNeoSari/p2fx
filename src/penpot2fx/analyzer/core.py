@@ -83,7 +83,7 @@ class Analysis:
     config_file: ConfigFile
     design: ir.Design
     diagnostics: Diagnostics
-    assignments: dict[str, Assignment]
+    assignments: dict[tuple[str, str], Assignment]  # (page id, shape id)
     screen_shapes: dict[str, tuple[Page, Shape]]
 
 
@@ -102,7 +102,8 @@ class _Analyzer:
         self.config = config_file.config
         self.file = package.main_file(file_selector)
         self.diagnostics = Diagnostics()
-        self.assignments: dict[str, Assignment] = {}
+        # Shape ids are unique only within a page (a duplicated page keeps them).
+        self.assignments: dict[tuple[str, str], Assignment] = {}
         self.screen_names: dict[str, str] = {}  # penpot board id -> screen name
         self.screen_aliases: dict[str, str] = {}  # ident / board name / java name -> screen name
         self.user_types: set[str] = set(self.config.types)
@@ -151,7 +152,7 @@ class _Analyzer:
             return
         index = self._override_index()
         for key, override in self.config.overrides.items():
-            matches = list({s.id: (p, s) for p, s in index.get(key, [])}.values())
+            matches = list({(p.id, s.id): (p, s) for p, s in index.get(key, [])}.values())
             if not matches:
                 self._yaml_error(
                     f"overrides: '{key}' tasarımda bulunamadı",
@@ -171,8 +172,8 @@ class _Analyzer:
                     hint="anahtarı 'id:<şekil kimliği>' biçiminde yazın",
                 )
                 continue
-            _, shape = matches[0]
-            self.assignments[shape.id] = Assignment(
+            page, shape = matches[0]
+            self.assignments[page.id, shape.id] = Assignment(
                 override.role, override.id, tuple(sorted(override.flags.items())), "override", key
             )
 
@@ -197,11 +198,11 @@ class _Analyzer:
     def _assign_roles(self) -> None:
         for page in self.file.pages:
             for shape in page.shapes.values():
-                if shape.id in self.assignments or shape.is_root:
+                if (page.id, shape.id) in self.assignments or shape.is_root:
                     continue
                 assignment = self._name_assignment(shape)
                 if assignment:
-                    self.assignments[shape.id] = assignment
+                    self.assignments[page.id, shape.id] = assignment
 
     # -- screens -----------------------------------------------------------------------
 
@@ -210,7 +211,7 @@ class _Analyzer:
         for page in self.file.pages:
             top = {b.id for b in page.top_level_boards()}
             for shape in page.walk():
-                assignment = self.assignments.get(shape.id)
+                assignment = self.assignments.get((page.id, shape.id))
                 if not assignment or assignment.role not in SCREEN_ROLES:
                     continue
                 if shape.id in top:
@@ -264,7 +265,7 @@ class _Analyzer:
         self, page: Page, shape: Shape, parent: Shape | None, ctx: _ScreenContext, form: str | None
     ) -> ir.Node:
         report = self._report(page, shape)
-        assignment = self.assignments.get(shape.id) if parent is not None else None
+        assignment = self.assignments.get((page.id, shape.id)) if parent is not None else None
         if assignment and assignment.role in SCREEN_ROLES:
             assignment = None  # nested screens were reported in _find_screens
         self._check_unsupported(page, shape, report)
@@ -356,7 +357,7 @@ class _Analyzer:
                     f"'{event}' olayı henüz desteklenmiyor; yalnızca click çevrilir",
                 )
             if (
-                self.assignments.get(shape.id) is None
+                self.assignments.get((page.id, shape.id)) is None
                 and event == "click"
                 and not self._inside_control(page, shape)
             ):
@@ -372,7 +373,7 @@ class _Analyzer:
 
     def _inside_control(self, page: Page, shape: Shape) -> bool:
         return any(
-            (a := self.assignments.get(s.id)) is not None
+            (a := self.assignments.get((page.id, s.id))) is not None
             and a.role in CLICKABLE_ROLES | {Role.STATUS, Role.SWITCH}
             for s in page.ancestry(shape)[:-1]
         )
@@ -499,6 +500,17 @@ class _Analyzer:
                     clickables.append(control)
             elif role is Role.SWITCH:
                 jtype, update, rate = self._state_type(ctx, name, "boolean")
+                if jtype.name not in ("boolean", "Boolean"):
+                    self._yaml_error(
+                        f"{ctx.name}.state.{name}: switch yalnızca boolean olabilir "
+                        f"({jtype.name} verildi); başka değerler için status kullanın",
+                        "screens",
+                        ctx.key,
+                        "state",
+                        name,
+                        "type",
+                    )
+                    jtype = JavaType("boolean")
                 fields.append(
                     ir.FieldSpec(
                         name, ir.FieldKind.STATE, role, (node.id,), "", jtype, update, rate
@@ -556,7 +568,7 @@ class _Analyzer:
             *[
                 s
                 for s in ctx.page.walk(control.shape)
-                if s is not control.shape and s.id not in self.assignments
+                if s is not control.shape and (ctx.page.id, s.id) not in self.assignments
             ],
         ]
         for shape in shapes:
@@ -836,6 +848,7 @@ class _Analyzer:
                     page=page.name,
                     board=board.name,
                     dialog=assignment.role is Role.DIALOG,
+                    page_id=page.id,
                     root=root,
                     fields=tuple(fields),
                     actions=tuple(actions),

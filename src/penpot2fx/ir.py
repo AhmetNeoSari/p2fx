@@ -306,10 +306,11 @@ class ActionSpec:
 class Screen:
     name: str  # PascalCase class prefix
     constant: str  # enum constant
-    penpot_id: str
+    penpot_id: str  # unique only together with page_id
     page: str
     board: str
     dialog: bool
+    page_id: str
     root: Node
     fields: tuple[FieldSpec, ...]
     actions: tuple[ActionSpec, ...]

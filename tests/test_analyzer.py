@@ -199,7 +199,7 @@ overrides:
     assert _errors(analysis) == []
     settings = _screen(analysis, "Settings")
     assert [a.java_name for a in settings.actions] == ["save"]
-    assert analysis.assignments[settings.penpot_id].source == "override"
+    assert analysis.assignments[settings.page_id, settings.penpot_id].source == "override"
 
 
 def test_ambiguous_override_lists_candidates(tmp_path: Path) -> None:
