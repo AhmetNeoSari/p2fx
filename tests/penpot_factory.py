@@ -1,0 +1,917 @@
+"""Test helper: write .penpot packages in layout 1, 2 and 3 (SPEC 10.1).
+
+`DesignBuilder` writes a small design in the verbose layout (version 1), the way real
+exports look (all fields, nulls included). `convert_v1` turns any version 1 package into
+version 2 or 3 by mirroring Penpot's exporter (develop, Dec 2026):
+
+- `app.common.files.shape-compact/compact-object` (prune defaults, round to 4 decimals,
+  drop id and default constraints),
+- `app.common.files.page-chunks` (JSONL `[id, shape]` chunks bounded by a byte budget),
+- `app.binfile.v3` (packed families with a `{"chunks": n}` header, zstd frames in
+  STORED entries for version 3, `objects.json` for storage objects).
+
+This port is written independently from `penpot2fx.reader.expand` on purpose: the
+reader must restore what this writer drops.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import math
+import re
+import zipfile
+from collections import defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import zstandard
+
+ROOT = "00000000-0000-0000-0000-000000000000"
+IDENTITY = {"a": 1.0, "b": 0.0, "c": 0.0, "d": 1.0, "e": 0.0, "f": 0.0}
+COMPACT_FEATURE = "binfile/compact-v1"
+DEFAULT_CHUNK_SIZE = 5 * 1024 * 1024
+COMPRESSED_CHUNK_SIZE = 18 * 1024 * 1024
+
+# --- shape-compact port ---------------------------------------------------------------
+
+_DEFAULT_ATTRS: dict[str, Any] = {
+    "rotation": 0,
+    "shapes": [],
+    "proportionLock": False,
+    "hideFillOnExport": False,
+    "hideInViewer": False,
+    "showContent": False,
+    "blocked": False,
+    "collapsed": False,
+    "locked": False,
+    "hidden": False,
+    "maskedGroup": False,
+    "fixedScroll": False,
+    "opacity": 1,
+    "blendMode": "normal",
+    "layoutItemAbsolute": False,
+    "layoutItemZIndex": 0,
+    "layoutItemMargin": {"m1": 0, "m2": 0, "m3": 0, "m4": 0},
+    "r1": 0,
+    "r2": 0,
+    "r3": 0,
+    "r4": 0,
+}
+_RADII = {"r1", "r2", "r3", "r4"}
+_RADII_TYPES = {"rect", "image", "frame"}
+_SCOPED = {
+    "hideFillOnExport": {"frame"},
+    "showContent": {"frame"},
+    "hideInViewer": {"frame"},
+    "maskedGroup": {"group"},
+    "shapes": {"frame", "group", "bool"},
+}
+_EMPTY_COLLECTIONS = [
+    "fills",
+    "strokes",
+    "shadow",
+    "exports",
+    "interactions",
+    "grids",
+    "shapes",
+    "touched",
+    "appliedTokens",
+    "componentPropertyReferences",
+]
+_NF = object()
+
+
+def _default_of(shape_type: str, key: str) -> Any:
+    if key not in _DEFAULT_ATTRS:
+        return _NF
+    if key in _RADII and shape_type not in _RADII_TYPES:
+        return _NF
+    if key in _SCOPED and shape_type not in _SCOPED[key]:
+        return _NF
+    return _DEFAULT_ATTRS[key]
+
+
+def _identity(matrix: Any) -> bool:
+    if matrix is None:
+        return True
+    return all(matrix.get(k, v) == v for k, v in IDENTITY.items())
+
+
+def _equal(a: Any, b: Any) -> bool:
+    """Clojure `=`: 1 and 1.0 differ, maps and vectors compare element-wise."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return a is b
+    if isinstance(a, int | float) and isinstance(b, int | float):
+        return type(a) is type(b) and a == b
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_equal(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_equal(x, y) for x, y in zip(a, b, strict=True))
+    return bool(a == b)
+
+
+def compact_shape(shape: dict[str, Any]) -> dict[str, Any]:
+    s = {k: v for k, v in shape.items() if v is not None}
+    id_xf = _identity(s.get("transform"))
+    id_inv = _identity(s.get("transformInverse"))
+    shape_type = s.get("type")
+    path = shape_type in ("path", "bool")
+    rot = s.get("rotation")
+    safe = id_xf and (rot is None or rot == 0)
+    s.pop("pageId", None)
+    if id_xf:
+        s.pop("transform", None)
+    if id_xf and id_inv:
+        s.pop("transformInverse", None)
+    if safe and not path:
+        s.pop("selrect", None)
+        s.pop("points", None)
+    if id_xf and path:
+        s.pop("points", None)
+    for key in list(s):
+        default = _default_of(str(shape_type), key)
+        if default is not _NF and _equal(s[key], default):
+            del s[key]
+    for key in _EMPTY_COLLECTIONS:
+        value = s.get(key)
+        if isinstance(value, list | dict) and not value:
+            del s[key]
+    return s
+
+
+def round_values(data: Any) -> Any:
+    if isinstance(data, dict):
+        return {k: round_values(v) for k, v in data.items()}
+    if isinstance(data, list):
+        return [round_values(v) for v in data]
+    if isinstance(data, float) and math.isfinite(data):
+        if data.is_integer():
+            return data
+        return round(data, 4)
+    return data
+
+
+def _default_constraints(shape: dict[str, Any]) -> tuple[str | None, str | None]:
+    if shape.get("parentId") == ROOT:
+        return None, None
+    if shape.get("parentId") == shape.get("frameId"):
+        return "left", "top"
+    return "scale", "scale"
+
+
+def compact_object(key: str, shape: dict[str, Any]) -> dict[str, Any]:
+    s: dict[str, Any] = round_values(compact_shape(shape))
+    ch, cv = _default_constraints(s)
+    if s.get("id") == key:
+        del s["id"]
+    if ch == s.get("constraintsH"):
+        s.pop("constraintsH", None)
+    if cv == s.get("constraintsV"):
+        s.pop("constraintsV", None)
+    return s
+
+
+def _line(key: str, value: Any) -> str:
+    return json.dumps([key, value], ensure_ascii=False, separators=(",", ":"))
+
+
+def chunk_lines(pairs: list[tuple[str, Any]], budget: int) -> list[list[str]]:
+    chunks: list[list[str]] = []
+    current: list[str] = []
+    size = 0
+    for key, value in pairs:
+        line = _line(key, value)
+        n = len(line.encode("utf-8")) + 1
+        if current and size + n > budget:
+            chunks.append(current)
+            current, size = [], 0
+        current.append(line)
+        size += n
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+# --- low level zip writing ------------------------------------------------------------
+
+
+class ZipWriter:
+    def __init__(self, path: Path) -> None:
+        self.zip = zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED)
+
+    def json(self, name: str, data: Any) -> None:
+        self.zip.writestr(name, json.dumps(data, indent=2, ensure_ascii=False))
+
+    def raw(self, name: str, data: bytes) -> None:
+        self.zip.writestr(name, data)
+
+    def chunk(self, name: str, lines: list[str], codec: str | None) -> None:
+        payload = ("\n".join(lines) + "\n").encode("utf-8")
+        if codec == "zstd":
+            info = zipfile.ZipInfo(name + ".zstd")
+            info.compress_type = zipfile.ZIP_STORED
+            self.zip.writestr(info, zstandard.ZstdCompressor(level=3).compress(payload))
+        else:
+            self.zip.writestr(name, payload)
+
+    def close(self) -> None:
+        self.zip.close()
+
+
+# --- version 1 -> 2 / 3 ---------------------------------------------------------------
+
+_UUID = r"[0-9a-fA-F-]{36}"
+_PAGE = re.compile(rf"files/({_UUID})/pages/({_UUID})\.json")
+_SHAPE = re.compile(rf"files/({_UUID})/pages/({_UUID})/({_UUID})\.json")
+_FAMILY = re.compile(rf"files/({_UUID})/(media|colors|components|typographies)/({_UUID})\.json")
+_THUMB = re.compile(rf"files/({_UUID})/thumbnails/([^/]+)/({_UUID})/({_UUID})\.json")
+_OBJECT_META = re.compile(rf"objects/({_UUID})\.json")
+
+
+def convert_v1(
+    src: Path,
+    dst: Path,
+    version: int,
+    *,
+    budget: int | None = None,
+    inline_pages: bool = False,
+    unchunked_families: bool = False,
+) -> None:
+    """Rewrite a version 1 package as version 2 (JSONL) or 3 (zstd)."""
+    assert version in (2, 3)
+    codec = "zstd" if version == 3 else None
+    budget = budget or (COMPRESSED_CHUNK_SIZE if codec else DEFAULT_CHUNK_SIZE)
+    source = zipfile.ZipFile(src)
+    pages: dict[tuple[str, str], dict[str, Any]] = {}
+    shapes: dict[tuple[str, str], list[tuple[str, Any]]] = defaultdict(list)
+    families: dict[tuple[str, str], list[tuple[str, Any]]] = defaultdict(list)
+    objects: list[tuple[str, Any]] = []
+    passthrough: list[str] = []
+    manifest = json.loads(source.read("manifest.json"))
+    for name in source.namelist():
+        if name.endswith("/") or name == "manifest.json":
+            continue
+        if m := _PAGE.fullmatch(name):
+            pages[(m[1], m[2])] = json.loads(source.read(name))
+        elif m := _SHAPE.fullmatch(name):
+            shapes[(m[1], m[2])].append((m[3], json.loads(source.read(name))))
+        elif m := _FAMILY.fullmatch(name):
+            families[(m[1], m[2])].append((m[3], json.loads(source.read(name))))
+        elif m := _THUMB.fullmatch(name):
+            key = f"{m[2]}/{m[3]}/{m[4]}"
+            families[(m[1], "thumbnails")].append((key, json.loads(source.read(name))))
+        elif m := _OBJECT_META.fullmatch(name):
+            objects.append((m[1], json.loads(source.read(name))))
+        else:
+            passthrough.append(name)
+
+    out = ZipWriter(dst)
+    for (file_id, page_id), source_page in pages.items():
+        page = dict(source_page)
+        options = page.pop("options", None) or {}
+        if "flows" not in page and options.get("flows"):
+            page["flows"] = options["flows"]  # the exporter writes migrated pages
+        if "background" not in page and options.get("background"):
+            page["background"] = options["background"]
+        pairs = [(sid, compact_object(sid, s)) for sid, s in shapes[(file_id, page_id)]]
+        path = f"files/{file_id}/pages/{page_id}.json"
+        if inline_pages:
+            page["objects"] = dict(pairs)
+        else:
+            chunks = chunk_lines(pairs, budget)
+            for i, lines in enumerate(chunks):
+                out.chunk(f"files/{file_id}/pages/{page_id}/chunks/{i}.json", lines, codec)
+            page["chunks"] = len(chunks)
+        out.json(path, page)
+    for (file_id, family), pairs in families.items():
+        _write_family(out, f"files/{file_id}/{family}", pairs, budget, codec, unchunked_families)
+    if objects:
+        _write_family(out, "objects", objects, budget, codec, unchunked_families)
+    for name in passthrough:
+        out.raw(name, source.read(name))
+    manifest["version"] = version
+    for entry in manifest.get("files", []):
+        entry["features"] = [*entry.get("features", []), COMPACT_FEATURE]
+    out.json("manifest.json", manifest)
+    out.close()
+    source.close()
+
+
+def _write_family(
+    out: ZipWriter,
+    base: str,
+    pairs: list[tuple[str, Any]],
+    budget: int,
+    codec: str | None,
+    unchunked: bool,
+) -> None:
+    if unchunked:
+        out.json(f"{base}.json", dict(pairs))
+        return
+    chunks = chunk_lines(pairs, budget)
+    for i, lines in enumerate(chunks):
+        out.chunk(f"{base}/chunks/{i}.json", lines, codec)
+    out.json(f"{base}.json", {"chunks": len(chunks)})
+
+
+# --- a small version 1 design ---------------------------------------------------------
+
+
+def _rect(x: float, y: float, w: float, h: float) -> dict[str, float]:
+    # Penpot's make-rect: width and height are at least 0.01 (the shape keeps its own size).
+    w, h = max(w, 0.01), max(h, 0.01)
+    return {"x": x, "y": y, "width": w, "height": h, "x1": x, "y1": y, "x2": x + w, "y2": y + h}
+
+
+def _points(x: float, y: float, w: float, h: float) -> list[dict[str, float]]:
+    w, h = max(w, 0.01), max(h, 0.01)
+    return [{"x": x, "y": y}, {"x": x + w, "y": y}, {"x": x + w, "y": y + h}, {"x": x, "y": y + h}]
+
+
+def text_content(
+    text: str, *, family: str = "Inter", size: str = "14", weight: str = "400"
+) -> dict[str, Any]:
+    leaf = {
+        "text": text,
+        "fontFamily": family,
+        "fontId": f"gfont-{family.lower()}",
+        "fontSize": size,
+        "fontWeight": weight,
+        "fontStyle": "normal",
+        "lineHeight": "1.2",
+        "letterSpacing": "0",
+        "fills": [{"fillColor": "#000000", "fillOpacity": 1}],
+    }
+    paragraph = {
+        "type": "paragraph",
+        "children": [leaf],
+        **{k: v for k, v in leaf.items() if k != "text"},
+    }
+    return {"type": "root", "children": [{"type": "paragraph-set", "children": [paragraph]}]}
+
+
+@dataclass
+class PageSpec:
+    id: str
+    name: str
+    shapes: dict[str, dict[str, Any]] = field(default_factory=dict)
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class FileSpec:
+    id: str
+    name: str
+    pages: list[PageSpec] = field(default_factory=list)
+    components: dict[str, Any] = field(default_factory=dict)
+    colors: dict[str, Any] = field(default_factory=dict)
+    typographies: dict[str, Any] = field(default_factory=dict)
+    media: dict[str, Any] = field(default_factory=dict)
+    thumbnails: dict[str, Any] = field(default_factory=dict)
+    tokens: dict[str, Any] | None = None
+    features: list[str] = field(
+        default_factory=lambda: ["components/v2", "layout/grid", "fdata/shape-data-type"]
+    )
+
+
+class DesignBuilder:
+    """Build a version 1 package shape by shape. Ids are deterministic."""
+
+    def __init__(self) -> None:
+        self.files: list[FileSpec] = []
+        self.objects: dict[str, tuple[dict[str, Any], bytes, str]] = {}
+        self.relations: list[list[str]] = []
+        self._counter = 0
+
+    def new_id(self) -> str:
+        self._counter += 1
+        return f"00000000-0000-4000-8000-{self._counter:012d}"
+
+    def file(self, name: str) -> FileSpec:
+        spec = FileSpec(id=self.new_id(), name=name)
+        self.files.append(spec)
+        return spec
+
+    def page(self, file: FileSpec, name: str, **extra: Any) -> PageSpec:
+        page = PageSpec(id=self.new_id(), name=name, extra=extra)
+        root = {
+            "id": ROOT,
+            "name": "Root Frame",
+            "type": "frame",
+            "x": 0,
+            "y": 0,
+            "width": 0.01,
+            "height": 0.01,
+            "rotation": 0,
+            "selrect": _rect(0, 0, 0.01, 0.01),
+            "points": _points(0, 0, 0.01, 0.01),
+            "transform": dict(IDENTITY),
+            "transformInverse": dict(IDENTITY),
+            "parentId": ROOT,
+            "frameId": ROOT,
+            "flipX": None,
+            "flipY": None,
+            "hideFillOnExport": False,
+            "r1": 0,
+            "r2": 0,
+            "r3": 0,
+            "r4": 0,
+            "proportionLock": False,
+            "proportion": 1.0,
+            "pageId": page.id,
+            "strokes": [],
+            "fills": [{"fillColor": "#FFFFFF", "fillOpacity": 1}],
+            "shapes": [],
+        }
+        page.shapes[ROOT] = root
+        file.pages.append(page)
+        return page
+
+    def add(
+        self,
+        page: PageSpec,
+        shape_type: str,
+        name: str,
+        parent: str = ROOT,
+        *,
+        x: float = 0,
+        y: float = 0,
+        w: float = 10,
+        h: float = 10,
+        **extra: Any,
+    ) -> str:
+        sid = extra.pop("id", None) or self.new_id()
+        parent_shape = page.shapes[parent]
+        frame_id = parent if parent_shape["type"] == "frame" else parent_shape["frameId"]
+        if parent == ROOT:
+            frame_id = ROOT
+        path = shape_type in ("path", "bool")
+        shape: dict[str, Any] = {
+            "id": sid,
+            "name": name,
+            "type": shape_type,
+            "x": None if path else x,
+            "y": None if path else y,
+            "width": None if path else w,
+            "height": None if path else h,
+            "rotation": 0,
+            "selrect": _rect(x, y, w, h),
+            "points": _points(x, y, w, h),
+            "transform": dict(IDENTITY),
+            "transformInverse": dict(IDENTITY),
+            "parentId": parent,
+            "frameId": frame_id,
+            "flipX": None,
+            "flipY": None,
+            "pageId": page.id,
+            "proportionLock": False,
+            "proportion": 1.0,
+            "fills": [],
+            "strokes": [],
+        }
+        if parent != ROOT:
+            shape["constraintsH"] = "left" if parent == frame_id else "scale"
+            shape["constraintsV"] = "top" if parent == frame_id else "scale"
+        if shape_type in ("frame", "group", "bool"):
+            shape["shapes"] = []
+        if shape_type in ("rect", "frame", "image"):
+            shape.update({"r1": 0, "r2": 0, "r3": 0, "r4": 0})
+        if shape_type == "frame":
+            shape.update({"hideFillOnExport": False, "showContent": False, "hideInViewer": False})
+        shape.update(extra)
+        page.shapes[sid] = shape
+        parent_shape["shapes"].append(sid)
+        return sid
+
+    def add_object(self, data: bytes, content_type: str, ext: str) -> str:
+        oid = self.new_id()
+        meta = {
+            "id": oid,
+            "size": len(data),
+            "contentType": content_type,
+            "bucket": "file-media-object",
+        }
+        self.objects[oid] = (meta, data, ext)
+        return oid
+
+    def write_v1(self, path: Path) -> Path:
+        out = ZipWriter(path)
+        manifest = {
+            "type": "penpot/export-files",
+            "version": 1,
+            "generatedBy": "penpot2fx/tests",
+            "files": [{"id": f.id, "name": f.name, "features": f.features} for f in self.files],
+            "relations": self.relations,
+        }
+        out.json("manifest.json", manifest)
+        for f in self.files:
+            out.json(f"files/{f.id}.json", {"id": f.id, "name": f.name, "features": f.features})
+            for index, page in enumerate(f.pages):
+                out.json(
+                    f"files/{f.id}/pages/{page.id}.json",
+                    {"options": {}, "id": page.id, "name": page.name, "index": index, **page.extra},
+                )
+                for sid, shape in page.shapes.items():
+                    out.json(f"files/{f.id}/pages/{page.id}/{sid}.json", shape)
+            for family in ("components", "colors", "typographies", "media"):
+                for key, value in getattr(f, family).items():
+                    out.json(f"files/{f.id}/{family}/{key}.json", value)
+            for key, value in f.thumbnails.items():
+                out.json(f"files/{f.id}/thumbnails/{key}.json", value)
+            if f.tokens is not None:
+                out.json(f"files/{f.id}/tokens.json", f.tokens)
+        for oid, (meta, data, ext) in self.objects.items():
+            out.json(f"objects/{oid}.json", meta)
+            out.raw(f"objects/{oid}{ext}", data)
+        out.close()
+        return path
+
+
+def build_kitchen_sink(builder: DesignBuilder | None = None) -> DesignBuilder:
+    """A design touching every shape type, layout, library family and tokens."""
+    b = builder or DesignBuilder()
+    f = b.file("Kitchen sink")
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    oid = b.add_object(png, "image/png", ".png")
+    media_id = b.new_id()
+    f.media[media_id] = {
+        "id": media_id,
+        "name": "logo",
+        "width": 4,
+        "height": 4,
+        "mtype": "image/png",
+        "mediaId": oid,
+    }
+
+    page = b.page(
+        f, "Login page", flows=[{"id": b.new_id(), "name": "Main", "startingFrame": ROOT}]
+    )
+    screen = b.add(
+        page,
+        "frame",
+        "screen:Login",
+        x=100,
+        y=50,
+        w=360.5,
+        h=640.25,
+        layout="flex",
+        layoutFlexDir="column",
+        layoutGap={"rowGap": 12, "columnGap": 0},
+        layoutPadding={"p1": 24, "p2": 24, "p3": 24, "p4": 24},
+        layoutPaddingType="simple",
+        layoutAlignItems="center",
+        layoutJustifyContent="start",
+        layoutWrapType="nowrap",
+        layoutItemHSizing="fix",
+        layoutItemVSizing="fix",
+        fills=[{"fillColor": "#F5F5F5", "fillOpacity": 1}],
+    )
+    b.add(
+        page,
+        "text",
+        "Hoş geldiniz",
+        screen,
+        x=124,
+        y=74,
+        w=200.123456789,
+        h=24,
+        content=text_content("Hoş geldiniz", weight="700"),
+        growType="auto-width",
+    )
+    form = b.add(
+        page,
+        "frame",
+        "form:credentials",
+        screen,
+        x=124,
+        y=110,
+        w=312,
+        h=200,
+        layout="flex",
+        layoutFlexDir="column",
+        layoutGap={"rowGap": 12, "columnGap": 0},
+    )
+    b.add(
+        page,
+        "frame",
+        "input:username",
+        form,
+        x=124,
+        y=110,
+        w=312,
+        h=40,
+        r1=4,
+        r2=4,
+        r3=4,
+        r4=4,
+        strokes=[{"strokeColor": "#CCCCCC", "strokeWidth": 1, "strokeAlignment": "inner"}],
+    )
+    b.add(page, "frame", "password:password", form, x=124, y=162, w=312, h=40, hidden=False)
+    button = b.add(
+        page,
+        "frame",
+        "button:login",
+        form,
+        x=124,
+        y=214,
+        w=312,
+        h=40,
+        interactions=[{"eventType": "click", "actionType": "navigate", "destination": None}],
+        shadow=[
+            {
+                "id": b.new_id(),
+                "style": "drop-shadow",
+                "offsetX": 0,
+                "offsetY": 2,
+                "blur": 4,
+                "spread": 0,
+                "hidden": False,
+                "color": {"color": "#000000", "opacity": 0.2},
+            }
+        ],
+    )
+    b.add(
+        page,
+        "text",
+        "Giriş yap",
+        button,
+        x=150,
+        y=224,
+        w=80,
+        h=20,
+        content=text_content("Giriş yap"),
+    )
+    group = b.add(page, "group", "Decoration", screen, x=124, y=330, w=50, h=50)
+    b.add(page, "rect", "Rectangle 1", group, x=124, y=330, w=50, h=0.001, opacity=0.5)
+    b.add(page, "circle", "Ellipse 1", group, x=124, y=330, w=50, h=50, blendMode="multiply")
+    b.add(
+        page,
+        "path",
+        "Arrow",
+        screen,
+        x=200,
+        y=330,
+        w=40.33333,
+        h=20,
+        content=[
+            {"command": "move-to", "params": {"x": 200, "y": 330}},
+            {"command": "line-to", "params": {"x": 240.33333, "y": 350}},
+            {
+                "command": "curve-to",
+                "params": {"c1x": 210, "c1y": 335, "c2x": 220, "c2y": 345, "x": 200, "y": 350},
+            },
+            {"command": "close-path", "params": {}},
+        ],
+    )
+    b.add(
+        page,
+        "path",
+        "Flipped",
+        screen,
+        x=250,
+        y=330,
+        w=20,
+        h=20,
+        content="M250,330L270,350Z",
+        transform={"a": -1.0, "b": 0.0, "c": 0.0, "d": 1.0, "e": 0.0, "f": 0.0},
+        transformInverse={"a": -1.0, "b": 0.0, "c": 0.0, "d": 1.0, "e": 0.0, "f": 0.0},
+        points=[
+            {"x": 270, "y": 330},
+            {"x": 250, "y": 330},
+            {"x": 250, "y": 350},
+            {"x": 270, "y": 350},
+        ],
+    )
+    b.add(
+        page,
+        "bool",
+        "Union",
+        screen,
+        x=280,
+        y=330,
+        w=20,
+        h=20,
+        boolType="union",
+        content=[{"command": "move-to", "params": {"x": 280, "y": 330}}],
+    )
+    b.add(
+        page,
+        "rect",
+        "Photo",
+        screen,
+        x=124,
+        y=400,
+        w=64,
+        h=64,
+        fills=[
+            {
+                "fillImage": {
+                    "id": media_id,
+                    "width": 4,
+                    "height": 4,
+                    "mtype": "image/png",
+                    "keepAspectRatio": True,
+                },
+                "fillOpacity": 1,
+            }
+        ],
+    )
+    b.add(
+        page,
+        "rect",
+        "Rotated",
+        screen,
+        x=200,
+        y=400,
+        w=30,
+        h=10,
+        rotation=45.0,
+        transform={"a": 0.7071, "b": 0.7071, "c": -0.7071, "d": 0.7071, "e": 0.0, "f": 0.0},
+        transformInverse={"a": 0.7071, "b": -0.7071, "c": 0.7071, "d": 0.7071, "e": 0.0, "f": 0.0},
+        points=[
+            {"x": 211.4645, "y": 394.4645},
+            {"x": 232.6777, "y": 415.6777},
+            {"x": 225.6066, "y": 422.7487},
+            {"x": 204.3934, "y": 401.5355},
+        ],
+    )
+    b.add(
+        page,
+        "svg-raw",
+        "Raw svg",
+        screen,
+        x=124,
+        y=480,
+        w=10,
+        h=10,
+        content={"tag": "svg", "attrs": {}},
+    )
+    b.add(
+        page,
+        "frame",
+        "Grid board",
+        screen,
+        x=124,
+        y=500,
+        w=200,
+        h=100,
+        layout="grid",
+        layoutGridRows=[{"type": "flex", "value": 1}],
+        layoutGridColumns=[{"type": "fixed", "value": 100}],
+        layoutGridCells={},
+        appliedTokens={"fill": "color.primary"},
+    )
+
+    page2 = b.page(f, "Dashboard", background="#E2E8F0")
+    board = b.add(page2, "frame", "screen:Dashboard", x=0, y=0, w=1800, h=1340)
+    b.add(
+        page2,
+        "text",
+        "Başlık / alt başlık: İçerik",
+        board,
+        x=10,
+        y=10,
+        w=300,
+        h=30,
+        content=text_content("İŞÇİ ğüşöç", family="Poppins", weight="500"),
+    )
+
+    b.page(f, "Empty page")
+
+    color_id = b.new_id()
+    f.colors[color_id] = {
+        "id": color_id,
+        "name": "primary",
+        "color": "#0066CC",
+        "opacity": 1,
+        "path": "brand",
+    }
+    typo_id = b.new_id()
+    f.typographies[typo_id] = {
+        "id": typo_id,
+        "name": "Body",
+        "fontFamily": "Inter",
+        "fontSize": "14",
+        "fontWeight": "400",
+        "lineHeight": "1.4",
+        "fontId": "gfont-inter",
+        "fontStyle": "normal",
+        "letterSpacing": "0",
+        "textTransform": "none",
+    }
+    comp_id = b.new_id()
+    f.components[comp_id] = {
+        "id": comp_id,
+        "name": "Button",
+        "path": "ui",
+        "mainInstanceId": button,
+        "mainInstancePage": page.id,
+        "variantId": None,
+    }
+    f.thumbnails[f"frame/{page.id}/{screen}"] = {
+        "fileId": f.id,
+        "pageId": page.id,
+        "frameId": screen,
+        "tag": "frame",
+        "mediaId": oid,
+    }
+    f.tokens = {
+        "Base": {
+            "color": {"blue": {"$value": "#0066CC", "$type": "color", "$description": ""}},
+            "space": {"base": {"$value": "8", "$type": "spacing", "$description": ""}},
+        },
+        "Light": {
+            "color": {"primary": {"$value": "{color.blue}", "$type": "color", "$description": ""}},
+            "space": {"md": {"$value": "{space.base} * 2", "$type": "spacing", "$description": ""}},
+        },
+        "$themes": [
+            {
+                "id": b.new_id(),
+                "name": "Light",
+                "group": "Mode",
+                "selectedTokenSets": {"Light": "enabled"},
+            }
+        ],
+        "$metadata": {
+            "tokenSetOrder": ["Base", "Light"],
+            "activeThemes": ["Mode/Light"],
+            "activeSets": ["Base", "Light"],
+        },
+    }
+    return b
+
+
+def _comparable(shape: dict[str, Any]) -> dict[str, Any]:
+    """Compact layouts rebuild `points` of identity-transform shapes from `selrect` in
+    the standard corner order (Penpot itself does), so a version 1 file whose points
+    start at another corner only matches as a set of corners."""
+    if _identity(shape.get("transform")) and isinstance(shape.get("points"), list):
+        shape = dict(shape)
+        shape["points"] = sorted(
+            shape["points"], key=lambda p: (round(p["x"], 3), round(p["y"], 3))
+        )
+    return shape
+
+
+def snapshot(package: Any) -> dict[str, Any]:
+    """Layout-independent view of a read package, for equality checks."""
+    return {
+        "files": [
+            {
+                "id": f.id,
+                "name": f.name,
+                "features": f.features,
+                "data": f.data,
+                "pages": [
+                    {
+                        "id": p.id,
+                        "name": p.name,
+                        "index": p.index,
+                        "flows": p.flows,
+                        "background": p.background,
+                        "extra": p.extra,
+                        "shapes": {sid: _comparable(s.data) for sid, s in sorted(p.shapes.items())},
+                    }
+                    for p in f.pages
+                ],
+                "components": f.components,
+                "colors": f.colors,
+                "typographies": f.typographies,
+                "media": f.media,
+                "thumbnails": f.thumbnails,
+                "tokens": None if f.tokens is None else copy.deepcopy(f.tokens.sets),
+                "tokens_status": f.tokens_status,
+            }
+            for f in package.files
+        ],
+        "relations": package.relations,
+        "objects": {
+            k: (o.content_type, o.size, o.entry, o.meta) for k, o in sorted(package.objects.items())
+        },
+    }
+
+
+def assert_close(a: Any, b: Any, path: str = "$", tol: float = 2e-4) -> None:
+    """Deep equality with a tolerance for floats (compact layouts round to 4 decimals)."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        if a.keys() != b.keys():
+            only_a = sorted(set(a) - set(b))
+            only_b = sorted(set(b) - set(a))
+            raise AssertionError(f"{path}: keys differ, only left {only_a}, only right {only_b}")
+        for k in a:
+            assert_close(a[k], b[k], f"{path}.{k}", tol)
+    elif isinstance(a, list | tuple) and isinstance(b, list | tuple):
+        if len(a) != len(b):
+            raise AssertionError(f"{path}: length {len(a)} != {len(b)}")
+        for i, (x, y) in enumerate(zip(a, b, strict=True)):
+            assert_close(x, y, f"{path}[{i}]", tol)
+    elif isinstance(a, bool) or isinstance(b, bool):
+        if a is not b:
+            raise AssertionError(f"{path}: {a!r} != {b!r}")
+    elif isinstance(a, int | float) and isinstance(b, int | float):
+        if abs(a - b) > tol * max(1.0, abs(a), abs(b)):
+            raise AssertionError(f"{path}: {a!r} != {b!r}")
+    elif a != b:
+        raise AssertionError(f"{path}: {a!r} != {b!r}")

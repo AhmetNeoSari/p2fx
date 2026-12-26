@@ -25,3 +25,7 @@ class NotImplementedYetError(P2fxError):
         super().__init__(f"'{command}' komutu henüz uygulanmadı (Stage {stage}).")
         self.command = command
         self.stage = stage
+
+
+class PenpotFormatError(P2fxError):
+    """The input is not a readable .penpot package. The message names the entry."""
