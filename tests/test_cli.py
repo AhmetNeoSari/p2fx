@@ -60,11 +60,9 @@ def test_usage_errors_exit_with_user_error(
 @pytest.mark.parametrize(
     ("argv", "stage"),
     [
-        (["lint", "x.penpot"], 2),
         (["generate", "x.penpot", "--out", "out"], 3),
         (["diff", "x.penpot", "--out", "out"], 4),
         (["verify", "--out", "out"], 10),
-        (["rules"], 2),
     ],
 )
 def test_stub_commands_report_their_stage(

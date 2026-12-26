@@ -8,10 +8,13 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import NoReturn
 
-from penpot2fx import __version__
+from penpot2fx import __version__, lint
+from penpot2fx.analyzer import analyze, render_screen_summary
+from penpot2fx.config import ConfigError, ConfigFile, load_config
 from penpot2fx.errors import ExitCode, NotImplementedYetError, P2fxError
 from penpot2fx.inspect import render_inspect
 from penpot2fx.reader import read_package
+from penpot2fx.rules import render_rules
 
 Handler = Callable[[argparse.Namespace], int]
 
@@ -37,7 +40,23 @@ def _add_file_arg(p: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_config_arg(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--config",
+        type=Path,
+        metavar="p2fx.yaml",
+        help="Ayar dosyası (overrides, eylemler, state); verilmezse varsayılanlar",
+    )
+
+
+def _load_config(path: Path | None) -> ConfigFile:
+    if path is not None and not path.is_file():
+        raise ConfigError(f"ayar dosyası bulunamadı: {path}")
+    return load_config(path)
+
+
 def _inspect(args: argparse.Namespace) -> int:
+    config = _load_config(args.config)
     package = read_package(args.design)
     main_id: str | None
     try:
@@ -47,6 +66,25 @@ def _inspect(args: argparse.Namespace) -> int:
             raise
         main_id = None
     sys.stdout.write(render_inspect(package, main_id))
+    if main_id is not None:
+        sys.stdout.write("\n" + render_screen_summary(analyze(package, config, main_id)))
+    return int(ExitCode.OK)
+
+
+def _lint(args: argparse.Namespace) -> int:
+    config = _load_config(args.config)
+    package = read_package(args.design)
+    analysis = analyze(package, config, args.file)
+    items = lint.collect(analysis, package.diagnostics)
+    if args.format == "prompt":
+        sys.stdout.write(lint.render_prompt(analysis, items))
+    else:
+        sys.stdout.write(lint.render_text(analysis, items))
+    return lint.exit_code(items, strict=args.strict)
+
+
+def _rules(_args: argparse.Namespace) -> int:
+    sys.stdout.write(render_rules())
     return int(ExitCode.OK)
 
 
@@ -77,6 +115,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("inspect", help="Sayfa, ekran, rol ve token özeti")
     _add_design_arg(p)
     _add_file_arg(p)
+    _add_config_arg(p)
     p.set_defaults(handler=_inspect)
 
     p = sub.add_parser("lint", help="Tasarım sorunları ve düzeltme önerileri")
@@ -88,7 +127,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="prompt: Penpot'a bağlı modele yapıştırılabilecek talimat metni",
     )
     p.add_argument("--strict", action="store_true", help="Uyarı varsa 2 ile çık")
-    p.set_defaults(handler=_stub("lint", 2))
+    _add_file_arg(p)
+    _add_config_arg(p)
+    p.set_defaults(handler=_lint)
 
     p = sub.add_parser("generate", help="JavaFX projesini üret veya güncelle")
     _add_design_arg(p)
@@ -111,7 +152,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(handler=_stub("verify", 10))
 
     p = sub.add_parser("rules", help="Penpot'taki yapay zekâ için tasarım kuralları metni")
-    p.set_defaults(handler=_stub("rules", 2))
+    p.set_defaults(handler=_rules)
 
     return parser
 
