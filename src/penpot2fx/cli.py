@@ -10,6 +10,8 @@ from typing import NoReturn
 
 from penpot2fx import __version__
 from penpot2fx.errors import ExitCode, NotImplementedYetError, P2fxError
+from penpot2fx.inspect import render_inspect
+from penpot2fx.reader import read_package
 
 Handler = Callable[[argparse.Namespace], int]
 
@@ -25,6 +27,27 @@ def _add_design_arg(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "design", type=Path, metavar="TASARIM.penpot", help="Penpot dışa aktarım dosyası"
     )
+
+
+def _add_file_arg(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--file",
+        metavar="DOSYA",
+        help="Çok dosyalı pakette ekranları üretecek dosya (ad ya da kimlik)",
+    )
+
+
+def _inspect(args: argparse.Namespace) -> int:
+    package = read_package(args.design)
+    main_id: str | None
+    try:
+        main_id = package.main_file(args.file).id
+    except P2fxError:
+        if args.file is not None:
+            raise
+        main_id = None
+    sys.stdout.write(render_inspect(package, main_id))
+    return int(ExitCode.OK)
 
 
 def _add_out_arg(p: argparse.ArgumentParser, *, required: bool) -> None:
@@ -53,7 +76,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("inspect", help="Sayfa, ekran, rol ve token özeti")
     _add_design_arg(p)
-    p.set_defaults(handler=_stub("inspect", 1))
+    _add_file_arg(p)
+    p.set_defaults(handler=_inspect)
 
     p = sub.add_parser("lint", help="Tasarım sorunları ve düzeltme önerileri")
     _add_design_arg(p)
@@ -69,7 +93,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("generate", help="JavaFX projesini üret veya güncelle")
     _add_design_arg(p)
     _add_out_arg(p, required=True)
-    p.add_argument("--file", metavar="DOSYA", help="Çok dosyalı pakette ekranları üretecek dosya")
+    _add_file_arg(p)
     p.add_argument("--force", action="store_true", help="Elle değiştirilmiş üretilmiş dosyaları ez")
     p.add_argument(
         "--accept-renames", action="store_true", help="Katman adı değişikliklerini uygula"
