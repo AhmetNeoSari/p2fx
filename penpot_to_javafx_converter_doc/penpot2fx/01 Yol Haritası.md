@@ -8,7 +8,7 @@ durum: aktif
 Kaynak: `SPEC.md` Bölüm 10.2. Her aşama çalışan bir şey bırakır; kabul ölçütü sağlanmadan sonrakine geçilmez. Stage 3'ten sonra gerçek tasarımla deneme başlayabilir; geri bildirime göre 5-9 sırası değişebilir.
 
 - [x] [[Stage 00 - Temel]]: `pytest` ve `p2fx --help` çalışır
-- [ ] [[Stage 01 - Okuma]]: Aynı tasarımın üç düzeni aynı modeli verir. Üç açık örnek dosya hatasız okunur, şekil sayıları tabloyla tutar.
+- [x] [[Stage 01 - Okuma]]: Aynı tasarımın üç düzeni aynı modeli verir. Üç açık örnek dosya hatasız okunur, şekil sayıları tabloyla tutar.
 - [ ] [[Stage 02 - Anlam]]: Login örneğinde ekran, 2 giriş, 1 buton ve 1 backend eylemi bulunur
 - [ ] [[Stage 03 - İnce Dilim]]: `mvn` ile derlenir, açılır, buton mock'u çağırır. `backend` içine JavaFX import'u derlenmez.
 - [ ] [[Stage 04 - Yeniden Üretim]]: SPEC Bölüm 6'daki her durumun testi var

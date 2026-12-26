@@ -12,3 +12,4 @@ durum: aktif
 - Sıradaki: [[Stage 01 - Okuma]] (kullanıcının onayını bekliyor).
 - Kullanıcı hedef senaryoyu anlattı → [[Kullanım senaryosu]]; canlı veri için öneri → [[ADR-005 Canlı durum ve komut modeli]]. Hedefte Java 11 var, Maven sürümü bilinmiyor, Docker istenmiyor. Maven geliştirme makinesinde PATH'e alındı.
 - Kullanıcı: 30 Hz / 30 FPS yeterli; iş yerinde kurumsal Maven deposu var → `maven-repo/` taşınmayacak; hedef Maven sürümü bilinmiyor.
+- Kullanıcı ADR-005'i bana bıraktı → kabul. [[Stage 01 - Okuma]] bitti (`stage-1`): üç düzen, eksik alanlar, token, `inspect`. Penpot kaynak kodundan format doğrulandı → [[Penpot dosya formatı]]. Board küçük resimleri görsel referans olarak kullanılabilir.

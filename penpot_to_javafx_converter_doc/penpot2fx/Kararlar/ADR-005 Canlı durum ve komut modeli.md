@@ -1,8 +1,10 @@
 ---
-durum: öneri
+durum: kabul
 tarih: 2026-12-26
 ---
-# ADR-005 Canlı durum ve komut modeli (öneri, kullanıcı onayı bekliyor)
+# ADR-005 Canlı durum ve komut modeli
+
+> 2026-12-26: Kullanıcı kararı bana bıraktı ("ADR-005'te özgürsün"). Öneri olduğu gibi kabul edildi; ayrıntılar uygulanırken değişebilir.
 
 ## Bağlam
 [[Kullanım senaryosu]]: backend'in frontend'e kendiliğinden veri itmesi gerekiyor (durum değişimi, yüksek frekanslı ölçüm). SPEC 4.3'teki sözleşme yalnızca istek → cevap. Üretilen kodun kullanıcıya bakan biçimi değiştiği için CLAUDE.md'ye göre kullanıcıya sorulur.
@@ -36,4 +38,4 @@ Stage 3'teki ince dilime Ek B'nin Login ekranının yanında küçük bir `Contr
 - Canlı değer sayısı bilinmiyor; varsayım ≤ 200.
 
 ## Açık
-- Modelin kullanıcı onayı.
+- Yok. Stage 2'de roller ve `p2fx.yaml` şeması, Stage 3'te `ControlPanel` dilimi.

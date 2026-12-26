@@ -24,7 +24,8 @@ env -u PYTHONPATH .venv/bin/pip install -r requirements-dev.txt
 env -u PYTHONPATH .venv/bin/pip install --no-build-isolation --no-deps -e .
 
 # Test, lint, tip denetimi
-env -u PYTHONPATH .venv/bin/pytest
+env -u PYTHONPATH .venv/bin/pytest                    # ~10 sn; örnek dosyalar yoksa ilgili testler atlanır
+env -u PYTHONPATH .venv/bin/pytest -m "not slow"      # ~1 sn; büyük örnekleri okumaz
 env -u PYTHONPATH .venv/bin/ruff check .
 env -u PYTHONPATH .venv/bin/ruff format --check .     # düzeltmek için: ruff format .
 env -u PYTHONPATH .venv/bin/mypy                      # strict, src + tests
@@ -32,6 +33,7 @@ env -u PYTHONPATH .venv/bin/mypy                      # strict, src + tests
 # Çalıştırma
 env -u PYTHONPATH .venv/bin/p2fx --help
 env -u PYTHONPATH .venv/bin/python -m penpot2fx --help
+env -u PYTHONPATH .venv/bin/p2fx inspect "samples/public/Variant examples v1.penpot"
 ```
 
 Java tarafı (Stage 3'ten itibaren):
@@ -52,9 +54,17 @@ denetle (SPEC 9.2).
 SPEC.md                    bağlayıcı tanım
 src/penpot2fx/             araç (Python 3.12, src düzeni)
   cli.py                   argparse, komutlar, çıkış kodları
-  errors.py                ExitCode, P2fxError
+  errors.py                ExitCode, P2fxError, PenpotFormatError
+  diagnostics.py           uyarı/hata toplama (sessiz atlama yok)
+  reader/archive.py        güvenli ZIP, sınırlar, zstd
+  reader/package.py        sürüm 1/2/3 düzenleri -> model
+  reader/expand.py         eksik alanları geri doldurma (Penpot expand-shape)
+  model.py                 Package, PenpotFile, Page, Shape (ham veri, kanonik biçim)
+  tokens.py                DTCG token setleri, göndermeler
+  inspect.py               `p2fx inspect` çıktısı
   versions.py              hedef Java/JavaFX sürümleri (tek kaynak)
 tests/                     pytest; conftest.py örnek dosya fixture'ı
+  penpot_factory.py        1/2/3 düzeninde .penpot yazan yardımcı (Penpot yazıcısının taklidi)
 samples/public/            açık örnek .penpot dosyaları (git'e girmez, yoksa testler atlanır)
 samples/private/           kullanıcının dosyaları: gizli, içeriğini vault'a/teste kopyalama
 scripts/                   fetch_wheels.py, pack.py, setup_offline.sh (Stage 11)

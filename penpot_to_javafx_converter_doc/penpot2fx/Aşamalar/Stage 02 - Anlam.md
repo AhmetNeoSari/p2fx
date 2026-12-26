@@ -17,7 +17,9 @@ Roller, `p2fx.yaml`, eylemler, IR, `lint`, `rules`.
 - [ ] Eylem türü: navigation / backend / local / backend + onSuccess
 - [ ] IR: ekran, düğüm, yerleşim, stil, eylem, alan
 - [ ] `lint` ve `lint --format prompt`
-- [ ] `rules` (Ek A)
+- [ ] `rules` (Ek A) + ADR-005 rolleri (`status`, `switch`)
+- [ ] ADR-005: `p2fx.yaml` içinde `state` (event / stream, `maxRate` varsayılanı 30) ve `kind: command`
+- [ ] Analyzer'da bilinmeyen yerleşim / etkileşim / stil değerlerini uyar (Stage 1'den devreden)
 - [ ] Ek B'deki Login tasarımını test üreticisiyle kur
 
 ## Kabul ölçütleri

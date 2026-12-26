@@ -1,0 +1,40 @@
+---
+durum: güncel
+tarih: 2026-12-26
+kaynak: Penpot develop kaynak kodu + üç açık örnek
+---
+# Penpot dosya formatı
+
+← [[00 Ana Sayfa]] · [[Stage 01 - Okuma]]
+
+SPEC Bölüm 2'yi doğrulayan ve tamamlayan bilgiler. Kaynak: Penpot `develop` dalı (Aralık 2026), `backend/src/app/binfile/v3.clj`, `common/src/app/common/files/shape_compact.cljc`, `page_chunks.cljc`. Kodda: `src/penpot2fx/reader/`.
+
+## SPEC ile tutanlar
+- Manifest `version` 1 / 2 / 3. Penpot'un okuyucusu sürüm 2 ve 3'ü "compact" sayıyor. Codec, sürümden değil girdi adının `.json.<codec>` son ekinden anlaşılıyor; tanınmayan codec hata.
+- Sayfa parçaları `files/{f}/pages/{p}/chunks/{i}.json[.zstd]`, satır başına `[id, şekil]`. Sayfa girdisinde `chunks: n`.
+- Aileler (`media`, `colors`, `components`, `typographies`, `thumbnails`): `files/{f}/{aile}.json` başlığı `{"chunks": n}` ve `{aile}/chunks/{i}.json[.zstd]`; parça yoksa başlık doğrudan haritanın kendisi.
+- Eksik alan tablosu (SPEC 2.2) `compact-shape` / `expand-shape` ile birebir tutuyor.
+
+## SPEC'te olmayanlar
+- **Depolama nesneleri** compact düzende kökte `objects.json` (+ `objects/chunks/...`) olarak paketleniyor; ikili dosyalar yine `objects/{id}.{uzantı}`.
+- **Küçük resim anahtarı** `etiket/sayfaId/boardId` (ör. `frame/…/…`). Sürüm 1'de yol `thumbnails/{etiket}/{sayfa}/{board}.json`.
+- **`tokens-status.json`** ayrı bir girdi olabilir.
+- **Manifest özelliği** `binfile/compact-v1` compact dışa aktarımda eklenir; okuyucu bunu düzen ayrıntısı sayıp modelden atıyor.
+- **Path `content`** yeni sürümlerde komut listesi yerine **SVG yol metni** (`"M1,2L3,4C…Z"`) olarak yazılabiliyor (`PathData.toString`). Okuyucu ikisini de kabul eder; Stage 6'da SVGPath'e çevrilirken ikisi de desteklenmeli.
+- **`selrect` en küçük 0,01:** `make-rect` genişlik ve yüksekliği 0,01'in altına indirmez; şeklin kendi `width`/`height` değeri 0 kalabilir.
+- **Ek düşürülen alanlar:** `pageId` (sayfadan gelir), `componentPropertyReferences` (boşsa).
+- **Kısıt varsayılanları** `parentId == frameId` ise left/top, değilse scale, kök altında yok. SPEC ile aynı, kaynakta doğrulandı.
+- **Parça boyutları:** düz parça 5 MiB, zstd parça açılmış hâliyle 18 MiB. Penpot içe aktarıcısı metin girdisini 20 MiB ile sınırlıyor; bizim sınırımız 32 MiB.
+- **Sayfa akışları (flows):** eski dosyalarda `options.flows`, yenilerde sayfanın kendisinde `flows`. Compact dışa aktarım `options`'ı atıyor. Okuyucu ikisini `Page.flows` altında birleştiriyor; arka plan rengi için de aynısı (`Page.background`).
+- **Clojure eşitliği:** `(= 1 1.0)` yanlış. Compact yazıcı `opacity: 1.0` değerini varsayılan `1` saymaz, alan yazılı kalır. Sonuç değişmiyor, yalnızca bilgi.
+
+## Format kaybı (Penpot'un kendisinde de var)
+Birim dönüşümlü şekillerde compact düzen `points`'i yazmaz ve okurken `selrect`'ten standart köşe sırasıyla (sol üst, sağ üst, sağ alt, sol alt) yeniden kurar. Sürüm 1'de `points` başka köşeden başlayan şekiller bu sırayı kaybeder: köşeler aynı, sıra farklı. Üç örnekte toplam **2 path** (Prototype dosyası). **Kural:** araç birim dönüşümlü şekillerde `points` sırasına güvenmez, `selrect` kullanır.
+
+## Örnek dosyalar
+- Üçü de sürüm 1, `penpot/develop`, 2.10 ve 2.12 sürümlerinden.
+- Tablodaki şekil sayıları sayfa başına bir **kök şekli de içerir** (Prototype dosyasında 7 sayfa = 7 kök).
+- Satış panosu: 528 flex, 48 grid, 129 bileşen (40'ı silinmiş), 107 renk, 11 tipografi. SPEC tablosuyla tutuyor.
+- **Board küçük resimleri tam çözünürlükte:** 1800x1340 board → 1800x1340 RGBA PNG. Görsel test için referans olarak kullanılabilir (bkz. [[Kullanıcıdan Beklenenler]]). Çekince: dosyanın son kaydedildiği andaki çizimi gösterir.
+- Fontlar: Karla, Poppins, Work Sans, Plus Jakarta Sans, Trocchi, DM Sans, DM Mono. Paketle gelmiyor (SPEC 2.3 doğrulandı).
+- Token dosyalarında set adları `/` içerir (`Toggle/Global`). Göndermeler etkin setler üzerinden çözülüyor; Variant dosyasında 787 etkin token, döngü ya da eksik gönderme yok.
