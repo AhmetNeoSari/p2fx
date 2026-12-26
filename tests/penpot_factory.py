@@ -941,8 +941,8 @@ def _flex(direction: str, gap: float, pad: float = 0, **extra: Any) -> dict[str,
     }
 
 
-def build_login(builder: DesignBuilder | None = None) -> DesignBuilder:
-    """SPEC Ek B: the Stage 3 input."""
+def build_login(builder: DesignBuilder | None = None, *, forgot: bool = False) -> DesignBuilder:
+    """SPEC Ek B: the Stage 3 input; `forgot` adds button:forgotPassword (Ek B step 5)."""
     b = builder or DesignBuilder()
     f = b.file("Login example")
     page = b.page(f, "Screens")
@@ -1033,6 +1033,19 @@ def build_login(builder: DesignBuilder | None = None) -> DesignBuilder:
         h=20,
         content=text_content("Giriş yap"),
     )
+    if forgot:
+        link = b.add(page, "frame", "button:forgotPassword", form, x=24, y=246, w=200, h=24)
+        b.add(
+            page,
+            "text",
+            "Parolamı unuttum",
+            link,
+            x=24,
+            y=246,
+            w=200,
+            h=20,
+            content=text_content("Parolamı unuttum"),
+        )
     b.add(
         page,
         "text",

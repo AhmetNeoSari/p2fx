@@ -8,13 +8,16 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import NoReturn
 
-from penpot2fx import __version__, lint
+from penpot2fx import __version__, lint, writer
 from penpot2fx.analyzer import analyze, render_screen_summary
 from penpot2fx.config import ConfigError, ConfigFile, load_config
+from penpot2fx.diagnostics import Diagnostics, Severity
 from penpot2fx.errors import ExitCode, NotImplementedYetError, P2fxError
+from penpot2fx.generators import GenerationError, OutputFile, Owner, build_project
 from penpot2fx.inspect import render_inspect
 from penpot2fx.reader import read_package
 from penpot2fx.rules import render_rules
+from penpot2fx.sample_config import render_sample_config
 
 Handler = Callable[[argparse.Namespace], int]
 
@@ -83,6 +86,51 @@ def _lint(args: argparse.Namespace) -> int:
     return lint.exit_code(items, strict=args.strict)
 
 
+def _generate(args: argparse.Namespace) -> int:
+    out: Path = args.out
+    config_path = out / "p2fx.yaml"
+    config = load_config(config_path)
+    package = read_package(args.design)
+    analysis = analyze(package, config, args.file)
+    findings = lint.collect(analysis, package.diagnostics)
+    errors = [d for d in findings if d.severity is Severity.ERROR]
+    if errors:
+        for item in errors:
+            print(item.render(), file=sys.stderr)
+        print(
+            f"p2fx: {len(errors)} hata var; hiçbir şey yazılmadı (ayrıntı: p2fx lint).",
+            file=sys.stderr,
+        )
+        return int(ExitCode.USER_ERROR)
+    names = Diagnostics()
+    try:
+        generated = build_project(analysis.design, names, findings, analysis.penpot_file.name)
+    except GenerationError:
+        for item in names:
+            print(item.render(), file=sys.stderr)
+        print("p2fx: Java adları çakışıyor; hiçbir şey yazılmadı.", file=sys.stderr)
+        return int(ExitCode.USER_ERROR)
+    files = list(generated.files)
+    if not config_path.exists():
+        files.append(OutputFile("p2fx.yaml", render_sample_config(analysis.design), Owner.USER))
+    result = writer.plan(out, files, generated.ids, force=args.force)
+    writer.apply(result)
+    warnings = sum(1 for d in findings if d.severity is Severity.WARNING)
+    print(
+        f"{out}: {len(result.write)} dosya yazıldı, {len(result.unchanged)} değişmedi, "
+        f"{len(result.delete)} silindi, {len(result.user_kept)} kullanıcı dosyasına dokunulmadı."
+    )
+    screens = ", ".join(s.name for s in analysis.design.screens)
+    print(f"Ekranlar: {screens}. Rapor: {out / 'p2fx-report.md'}")
+    if warnings:
+        print(f"{warnings} uyarı var (ayrıntı: raporda ya da p2fx lint).")
+    if args.accept_renames:
+        print(
+            "Not: yeniden adlandırma takibi Stage 4'te geliyor; --accept-renames şimdilik etkisiz."
+        )
+    return int(ExitCode.WARNINGS) if args.strict and warnings else int(ExitCode.OK)
+
+
 def _rules(_args: argparse.Namespace) -> int:
     sys.stdout.write(render_rules())
     return int(ExitCode.OK)
@@ -140,7 +188,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--accept-renames", action="store_true", help="Katman adı değişikliklerini uygula"
     )
     p.add_argument("--strict", action="store_true", help="Uyarı varsa 2 ile çık")
-    p.set_defaults(handler=_stub("generate", 3))
+    p.set_defaults(handler=_generate)
 
     p = sub.add_parser("diff", help="Yazmadan neyin değişeceğini göster")
     _add_design_arg(p)
