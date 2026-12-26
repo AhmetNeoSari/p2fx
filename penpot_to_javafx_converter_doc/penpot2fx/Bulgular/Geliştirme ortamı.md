@@ -30,3 +30,9 @@ Kabukta ROS Foxy etkin: `PYTHONPATH=/opt/ros/foxy/lib/python3.8/site-packages`. 
 
 ## Tuzak: ruff Markdown'ı da biçimliyor
 ruff 0.17, `ruff format .` ile `.md` dosyalarını da biçimliyor (32 dosya saydı: SPEC, vault, `Welcome.md`). Kullanıcının dosyalarına dokunmamak için `pyproject.toml` içinde `extend-exclude = ["*.md"]` var. Denetlendi: SPEC.md ve `Welcome.md` değişmedi.
+
+## Stage 3 ile gelenler
+- Maven 3.5.4 ve 3.6.3 (SHA-512 doğrulandı): `~/.local/opt/apache-maven-3.5.4`, `~/.local/opt/apache-maven-3.6.3`. Üretilen proje 3.5.4, 3.6.3 ve 3.9.9 ile, JDK 11 ve JDK 21 (`--release 11`) ile derleniyor.
+- Java harness'i (`tests/java/`) JUnit kullanmaz; `Platform.startup` ile JavaFX'i açar, pencere göstermez, sahne görüntüsünü PNG'ye yazar. GTK yine de bir ekran bağlantısı ister; `DISPLAY` yoksa test atlanır. Bu makinede Xvfb yok.
+- Monocle headless (`org.testfx:openjfx-monocle:17.0.10`) Java 17 ile derlenmiş; JDK 11'de çalışmıyor, JDK 21'de çalışıyor. Yalnızca `java -jar` açılış denemesi için `~/.m2`'ye indirildi, projeye girmedi.
+

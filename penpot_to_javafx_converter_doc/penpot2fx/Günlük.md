@@ -15,3 +15,9 @@ durum: aktif
 - Kullanıcı ADR-005'i bana bıraktı → kabul. [[Stage 01 - Okuma]] bitti (`stage-1`): üç düzen, eksik alanlar, token, `inspect`. Penpot kaynak kodundan format doğrulandı → [[Penpot dosya formatı]]. Board küçük resimleri görsel referans olarak kullanılabilir.
 - [[Stage 02 - Anlam]] bitti (`stage-2`): ad kuralı, Java adları, satır numaralı `p2fx.yaml`, analyzer ve IR, `lint` (metin / prompt), `rules`, ADR-005 rolleri. Login kabul ölçütü CLI ile gösterildi. 184 test. Kararlar → [[ADR-007 Anlam katmanı ve IR]].
 - Örnek dosyalardaki varyant özelliği küçük harfli `state` ve Ek A'daki etkileşim durumlarını taşıyor; status enum'una girmemeleri gerekti.
+
+## 2026-12-27
+- Kullanıcı Stage 2 sonundaki adları "devam" ile kabul etti (`pressPump()`, `requestValve(value)`, `onPump(...)`, `onPressure(double)`).
+- [[Stage 03 - İnce Dilim]] bitti (`stage-3`): `p2fx generate`, beş modüllü proje, lock ve bütün yazma, rapor, Java harness. Ek B 1-5 ve ControlPanel davranışı çalıştırılarak gösterildi; Maven 3.5.4 / 3.6.3 / 3.9.9 ve JDK 11 / 21 ile derlendi. 218 test. Kararlar → [[ADR-008 Üretilen proje düzeni ve sahiplik]].
+- Satış panosu örneği gerçek tasarım denemesi olarak üretildi, derlendi, açıldı. Penpot şekil kimliklerinin sayfa içinde benzersiz olduğu bu sırada ortaya çıktı → [[Penpot dosya formatı]].
+

@@ -44,3 +44,8 @@ Birim dönüşümlü şekillerde compact düzen `points`'i yazmaz ve okurken `se
 - "Variant examples v1" örneğinde 365 varyant bileşen var. Özellik adları küçük harfli: `type` 242, `size` 175, `theme` 156, `state` 142 ... `state` değerleri Ek A kural 8'deki etkileşim durumlarıdır (default, hover, pressed, disabled, focus).
 - Sonuç: ADR-005'teki `status` enum'u varyant değerlerinden çıkarılırken bu etkileşim durumları ayıklanır → [[ADR-007 Anlam katmanı ve IR]].
 - Bileşen yolları katman adında ` / ` ile görünür (`Inputs / search`, `Buttons / toggle`): bunlar rol değildir.
+
+## Şekil kimlikleri sayfa içinde benzersiz
+- `sales-dashboard-example-template` dosyasında "Dashboard light mode" ve "Dashboard dark mode" sayfaları aynı şekil kimliklerini taşıyor (sayfa çoğaltılınca Penpot kimlikleri korur).
+- Kimlik yalnızca `(sayfa, şekil)` çifti olarak benzersizdir. Analyzer atamaları ve lock dosyası bu çifte göre tutulur (Stage 3'te düzeltildi; önceki hâlde iki sayfadaki ekran aynı ada düşüyordu).
+

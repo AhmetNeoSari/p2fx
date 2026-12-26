@@ -24,8 +24,9 @@ env -u PYTHONPATH .venv/bin/pip install -r requirements-dev.txt
 env -u PYTHONPATH .venv/bin/pip install --no-build-isolation --no-deps -e .
 
 # Test, lint, tip denetimi
-env -u PYTHONPATH .venv/bin/pytest                    # ~10 sn; örnek dosyalar yoksa ilgili testler atlanır
-env -u PYTHONPATH .venv/bin/pytest -m "not slow"      # ~1 sn; büyük örnekleri okumaz
+env -u PYTHONPATH .venv/bin/pytest                    # ~40 sn; örnek dosyalar / JDK yoksa ilgili testler atlanır
+env -u PYTHONPATH .venv/bin/pytest -m "not slow"      # ~4 sn; büyük örnekleri okumaz, Maven çalıştırmaz
+env -u PYTHONPATH .venv/bin/pytest -m java            # ~25 sn; üretilen projeyi mvn + JDK 11 ile derleyip sürer
 env -u PYTHONPATH .venv/bin/ruff check .
 env -u PYTHONPATH .venv/bin/ruff format --check .     # düzeltmek için: ruff format .
 env -u PYTHONPATH .venv/bin/mypy                      # strict, src + tests
@@ -42,7 +43,15 @@ Java tarafı (Stage 3'ten itibaren):
 export JAVA_HOME=~/.local/opt/jdk-11.0.33.1+1          # JDK 11 (Temurin), PATH'te değil
 mvn -version                                            # 3.9.9, ~/.local/bin/mvn (önbellekteki dağıtıma bağ)
 # Sistem JDK'sı 21: /usr/lib/jvm/java-21-openjdk-amd64 (--release 11 ile de derle)
+# Eski Maven'lar: ~/.local/opt/apache-maven-3.5.4/bin/mvn, ~/.local/opt/apache-maven-3.6.3/bin/mvn
+
+# Üret, derle, çalıştır (çıktıyı scratchpad'e ver; pencere açar, DISPLAY gerekir)
+env -u PYTHONPATH .venv/bin/p2fx generate tasarim.penpot --out /tmp/.../proje
+(cd /tmp/.../proje && mvn -q package && java -jar app/target/myapp.jar)
 ```
+
+Java harness'i (`tests/java/`, JUnit yok) pencere göstermez ama GTK için `DISPLAY` ister;
+yoksa `java` testleri atlanır. Kullanıcının masaüstünde pencere açma: sahne görüntüsü al.
 
 Bağımlılık ekleyince ya da güncelleyince: `requirements*.txt` içinde tam sürüm (`==`)
 kullan, geçişli bağımlılıkları da yaz, wheel'in `manylinux_2_28` veya daha eski olduğunu
@@ -62,9 +71,18 @@ src/penpot2fx/             araç (Python 3.12, src düzeni)
   model.py                 Package, PenpotFile, Page, Shape (ham veri, kanonik biçim)
   tokens.py                DTCG token setleri, göndermeler
   inspect.py               `p2fx inspect` çıktısı
-  versions.py              hedef Java/JavaFX sürümleri (tek kaynak)
+  versions.py              hedef Java/JavaFX/Maven eklenti sürümleri (tek kaynak)
+  naming.py identifiers.py javatypes.py   rol:kimlik adları, Java adları, tip ifadeleri
+  config.py sample_config.py              p2fx.yaml şeması (satır numaralı) ve örneği
+  analyzer/                model -> IR (core: anlam, convert: stil/yerleşim)
+  ir.py                    generator'ların gördüğü tek veri
+  lint.py rules.py         `p2fx lint`, `p2fx rules`
+  generators/              IR -> dosyalar (javamodel, fxml, project, report)
+  templates/               Jinja şablonları (contract, frontend, mock, backend, app, maven)
+  writer.py                lock dosyası, bütün yazma, sahiplik
 tests/                     pytest; conftest.py örnek dosya fixture'ı
   penpot_factory.py        1/2/3 düzeninde .penpot yazan yardımcı (Penpot yazıcısının taklidi)
+  java/                    üretilen uygulamayı süren Java programları (Fx, LoginCheck, ...)
 samples/public/            açık örnek .penpot dosyaları (git'e girmez, yoksa testler atlanır)
 samples/private/           kullanıcının dosyaları: gizli, içeriğini vault'a/teste kopyalama
 scripts/                   fetch_wheels.py, pack.py, setup_offline.sh (Stage 11)
