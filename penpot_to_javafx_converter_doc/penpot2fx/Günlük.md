@@ -11,3 +11,4 @@ durum: aktif
 - [[Stage 00 - Temel]] bitti: `.venv`, sabit bağımlılıklar, `p2fx` iskeleti, 22 test, ruff ve mypy temiz. Etiket `stage-0`.
 - Sıradaki: [[Stage 01 - Okuma]] (kullanıcının onayını bekliyor).
 - Kullanıcı hedef senaryoyu anlattı → [[Kullanım senaryosu]]; canlı veri için öneri → [[ADR-005 Canlı durum ve komut modeli]]. Hedefte Java 11 var, Maven sürümü bilinmiyor, Docker istenmiyor. Maven geliştirme makinesinde PATH'e alındı.
+- Kullanıcı: 30 Hz / 30 FPS yeterli; iş yerinde kurumsal Maven deposu var → `maven-repo/` taşınmayacak; hedef Maven sürümü bilinmiyor.

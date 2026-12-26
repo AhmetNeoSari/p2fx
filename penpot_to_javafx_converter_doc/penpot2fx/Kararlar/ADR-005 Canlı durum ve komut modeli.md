@@ -31,5 +31,9 @@ tarih: 2026-12-26
 ## Aşama planı önerisi
 Stage 3'teki ince dilime Ek B'nin Login ekranının yanında küçük bir `ControlPanel` ekranı eklenir: bir `status`, bir `switch`, bir yüksek frekanslı `label`, bir `input` ve bir komut butonu. Yanlış bir mimari ancak az kod varken ucuza düzeltilir; canlı veri bu ürünün asıl kullanım biçimi.
 
+## Kullanıcıdan gelen bilgi
+- Uygulama gerçek zamanlı; **30 Hz / 30 FPS yeterli** (2026-12-26). Varsayılan `maxRate` 30. Backend daha sık yayınlarsa ara değerler birleştirilir (son değer kazanır).
+- Canlı değer sayısı bilinmiyor; varsayım ≤ 200.
+
 ## Açık
-- Yüksek frekans ne demek (10 Hz, 100 Hz, 1 kHz)? Ekranda kaç canlı değer var? Varsayım: değer başına ≤ 100 Hz, ≤ 200 değer, arayüz yenilemesi ≤ 30/sn.
+- Modelin kullanıcı onayı.

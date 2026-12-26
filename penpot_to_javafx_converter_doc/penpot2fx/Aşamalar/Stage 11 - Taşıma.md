@@ -11,14 +11,14 @@ stage: 11
 
 ## Görevler
 - [ ] `scripts/fetch_wheels.py` + glibc denetimi
-- [ ] `scripts/pack.py`: boş yerel depoyla `maven-repo/` doldur, tek `tar.gz`, SHA-256
+- [ ] `scripts/pack.py`: tek `tar.gz` (kaynak, `wheel/`, betikler, `KURULUM.md`), SHA-256. `maven-repo/` yok; kurumsal depo kullanılır ([[ADR-002 Hedef ortam ve açık soruların cevapları]])
+- [ ] (yedek) `pack.py --with-maven-repo`: boş yerel depoyla `maven-repo/` doldur
 - [ ] JavaFX linux jar'ları ve `.so` glibc denetimi
 - [ ] `scripts/setup_offline.sh`: root istemez, ön koşulları (python3.12, venv, ensurepip, JDK 11, gtk3) toplu denetler
-- [ ] `maven-repo/` içinden `_remote.repositories` dosyalarını sil (yoksa çevrimdışı Maven, başka depo kimliğiyle inen eserleri reddedebilir)
-- [ ] `offline-settings.xml`: `localRepository` taşınan `maven-repo/`'yu gösterir, `offline` açık. Hedefte `mvn -o -s offline-settings.xml ...`; kurumsal `settings.xml` karışmaz
-- [ ] Üretilen projeyi burada Maven 3.5.4, 3.6.3 ve 3.9.9 ile çevrimdışı derle
+- [ ] (yalnızca yedek yolda) `_remote.repositories` dosyalarını sil, `offline-settings.xml` ile `mvn -o -s ...`
+- [ ] Üretilen projeyi burada Maven 3.5.4, 3.6.3 ve 3.9.9 ile derle
 - [ ] `KURULUM.md`: hedefte Maven nasıl kullanılır (adım adım)
-- [ ] Maven arşivi: iş makinesinde Maven var, varsayılan olarak pakete girmez (bkz. [[ADR-002 Hedef ortam ve açık soruların cevapları]])
+- [ ] Maven arşivi: iş makinesinde Maven var, pakete girmez
 - [ ] Sınama: ağı kapalı temiz klasörde kurulum. Container yalnızca geliştirme makinesinde ve isteğe bağlı (hedefte Docker yok)
 
 ## Kabul ölçütleri
