@@ -64,7 +64,9 @@ def test_tree_traversal_and_descriptions(tmp_path: Path) -> None:
     package = read_package(build_kitchen_sink().write_v1(tmp_path / "k.penpot"))
     page = package.main_file().pages[0]
     names = [s.name for s in page.walk()]
-    assert names[:3] == ["Root Frame", "screen:Login", "Hoş geldiniz"]
+    # walk() keeps Penpot's `shapes` order; flex row/column store children reversed
+    assert names[:2] == ["Root Frame", "screen:Login"]
+    assert names.index("form:credentials") < names.index("Hoş geldiniz")
     assert [b.name for b in page.top_level_boards()] == ["screen:Login"]
     label = next(s for s in page.shapes.values() if s.name == "Giriş yap")
     assert (

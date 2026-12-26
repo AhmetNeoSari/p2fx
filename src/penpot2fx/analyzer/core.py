@@ -1,0 +1,957 @@
+"""Find screens, roles, fields and actions; build the IR (SPEC 3, ADR-005).
+
+Role priority: p2fx.yaml override > layer name > component name. Guesses are never
+applied; lint reports them as suggestions.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass, field
+from typing import Any, Final
+
+from penpot2fx import ir
+from penpot2fx.analyzer import convert
+from penpot2fx.config import ActionConfig, Config, ConfigFile, ScreenConfig
+from penpot2fx.diagnostics import Diagnostics
+from penpot2fx.identifiers import camel_case, constant_case, kebab_case, pascal_case
+from penpot2fx.inspect import iter_text_nodes
+from penpot2fx.javatypes import JavaType, TypeError_, parse_type
+from penpot2fx.model import Package, Page, PenpotFile, Shape
+from penpot2fx.naming import (
+    CLICKABLE_ROLES,
+    RESERVED_IDS,
+    SCREEN_ROLES,
+    TEXT_INPUT_ROLES,
+    Role,
+    parse_name,
+)
+from penpot2fx.tokens import TokenLibrary
+
+NAVIGATION_ACTIONS: Final = frozenset(
+    {"navigate", "open-overlay", "toggle-overlay", "close-overlay", "prev-screen", "open-url"}
+)
+EVENT_TYPES: Final = frozenset(
+    {"click", "mouse-press", "mouse-over", "mouse-enter", "mouse-leave", "after-delay"}
+)
+INTERACTION_STATES: Final = frozenset({"default", "hover", "pressed", "disabled", "focus"})
+OUTPUT_ROLES: Final = frozenset({Role.LABEL, Role.PROGRESS, Role.IMAGE})
+STATE_PROPERTY_NAMES: Final = frozenset({"state", "status", "durum"})
+VALUE_KINDS: Final = {
+    ir.FieldKind.STRING: "String",
+    ir.FieldKind.BOOLEAN: "boolean",
+    ir.FieldKind.DOUBLE: "double",
+    ir.FieldKind.DATE: "LocalDate",
+    ir.FieldKind.SELECTION: "String",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class Assignment:
+    role: Role
+    ident: str
+    flags: tuple[tuple[str, str], ...]
+    source: str  # override | name | component
+    override_key: str | None = None
+
+    def flag(self, key: str) -> str | None:
+        return dict(self.flags).get(key)
+
+
+@dataclass
+class _Control:
+    node: ir.Node
+    assignment: Assignment
+    shape: Shape
+    form: str | None
+
+
+@dataclass
+class _ScreenContext:
+    page: Page
+    board: Shape
+    name: str
+    config: ScreenConfig
+    key: str  # the key under `screens:` in p2fx.yaml (screen name or design id)
+    controls: list[_Control] = field(default_factory=list)
+
+
+@dataclass
+class Analysis:
+    package: Package
+    penpot_file: PenpotFile
+    config_file: ConfigFile
+    design: ir.Design
+    diagnostics: Diagnostics
+    assignments: dict[str, Assignment]
+    screen_shapes: dict[str, tuple[Page, Shape]]
+
+
+def analyze(
+    package: Package, config_file: ConfigFile | None = None, file_selector: str | None = None
+) -> Analysis:
+    return _Analyzer(package, config_file or ConfigFile(Config()), file_selector).run()
+
+
+class _Analyzer:
+    def __init__(
+        self, package: Package, config_file: ConfigFile, file_selector: str | None
+    ) -> None:
+        self.package = package
+        self.config_file = config_file
+        self.config = config_file.config
+        self.file = package.main_file(file_selector)
+        self.diagnostics = Diagnostics()
+        self.assignments: dict[str, Assignment] = {}
+        self.screen_names: dict[str, str] = {}  # penpot board id -> screen name
+        self.screen_aliases: dict[str, str] = {}  # ident / board name / java name -> screen name
+        self.user_types: set[str] = set(self.config.types)
+
+    # -- helpers -----------------------------------------------------------------------
+
+    def _report(self, page: Page, shape: Shape) -> convert.Report:
+        def report(code: str, message: str) -> None:
+            self.diagnostics.warn(
+                code,
+                message,
+                page.describe(shape),
+                shape_id=shape.id,
+                penpot=code.startswith("unsupported"),
+            )
+
+        return report
+
+    def _yaml_error(self, message: str, *path: str | int, hint: str = "") -> None:
+        self.diagnostics.error(
+            "config-reference", message, self.config_file.where(*path), hint=hint
+        )
+
+    # -- roles -------------------------------------------------------------------------
+
+    def _override_index(self) -> dict[str, list[tuple[Page, Shape]]]:
+        index: dict[str, list[tuple[Page, Shape]]] = defaultdict(list)
+        for page in self.file.pages:
+            for board in page.top_level_boards() if page.root else []:
+                labels = {board.name}
+                parsed = parse_name(board.name)
+                if parsed:
+                    labels |= {parsed.ident, pascal_case(parsed.ident)}
+                index[f"{page.name}/{board.name}"].append((page, board))
+                for shape in page.walk(board):
+                    if shape is not board:
+                        for label in labels:
+                            index[f"{label}/{shape.name}"].append((page, shape))
+            for shape in page.shapes.values():
+                index[f"id:{shape.id}"].append((page, shape))
+                index[shape.name].append((page, shape))
+        return index
+
+    def _resolve_overrides(self) -> None:
+        if not self.config.overrides:
+            return
+        index = self._override_index()
+        for key, override in self.config.overrides.items():
+            matches = list({s.id: (p, s) for p, s in index.get(key, [])}.values())
+            if not matches:
+                self._yaml_error(
+                    f"overrides: '{key}' tasarımda bulunamadı",
+                    "overrides",
+                    key,
+                    hint=(
+                        "'Ekran/Katman adı', 'Sayfa/Board adı' ya da 'id:<şekil kimliği>' kullanın"
+                    ),
+                )
+                continue
+            if len(matches) > 1:
+                listing = "; ".join(f"{p.describe(s)} (id:{s.id})" for p, s in matches[:8])
+                self._yaml_error(
+                    f"overrides: '{key}' {len(matches)} şekle uyuyor: {listing}",
+                    "overrides",
+                    key,
+                    hint="anahtarı 'id:<şekil kimliği>' biçiminde yazın",
+                )
+                continue
+            _, shape = matches[0]
+            self.assignments[shape.id] = Assignment(
+                override.role, override.id, tuple(sorted(override.flags.items())), "override", key
+            )
+
+    def _name_assignment(self, shape: Shape) -> Assignment | None:
+        if shape.type == "text" and _is_auto_named(shape):
+            return None
+        parsed = parse_name(shape.name)
+        if parsed:
+            return Assignment(
+                parsed.role, parsed.ident, tuple(sorted(parsed.flags.items())), "name"
+            )
+        if shape.get("componentId"):
+            component = self.package.find_component(shape, self.file)
+            if component:
+                parsed = parse_name(str(component.get("name", "")))
+                if parsed:
+                    return Assignment(
+                        parsed.role, parsed.ident, tuple(sorted(parsed.flags.items())), "component"
+                    )
+        return None
+
+    def _assign_roles(self) -> None:
+        for page in self.file.pages:
+            for shape in page.shapes.values():
+                if shape.id in self.assignments or shape.is_root:
+                    continue
+                assignment = self._name_assignment(shape)
+                if assignment:
+                    self.assignments[shape.id] = assignment
+
+    # -- screens -----------------------------------------------------------------------
+
+    def _find_screens(self) -> list[tuple[Page, Shape, Assignment]]:
+        screens = []
+        for page in self.file.pages:
+            top = {b.id for b in page.top_level_boards()}
+            for shape in page.walk():
+                assignment = self.assignments.get(shape.id)
+                if not assignment or assignment.role not in SCREEN_ROLES:
+                    continue
+                if shape.id in top:
+                    screens.append((page, shape, assignment))
+                else:
+                    self.diagnostics.warn(
+                        "screen-not-top-level",
+                        f"'{shape.name}' ekran rolünde ama sayfanın en üst düzeyinde değil; ekran "
+                        "sayılmadı",
+                        page.describe(shape),
+                        hint="ekran board'unu sayfanın en üst seviyesine taşıyın",
+                        shape_id=shape.id,
+                        penpot=True,
+                    )
+        return screens
+
+    def _register_screens(
+        self, screens: list[tuple[Page, Shape, Assignment]]
+    ) -> list[tuple[Page, Shape, Assignment, str]]:
+        by_name: dict[str, list[tuple[Page, Shape]]] = defaultdict(list)
+        for page, board, assignment in screens:
+            by_name[pascal_case(assignment.ident, fallback="Screen")].append((page, board))
+        named = []
+        for page, board, assignment in screens:
+            name = pascal_case(assignment.ident, fallback="Screen")
+            if len(by_name[name]) > 1:
+                if (page, board) == by_name[name][0]:
+                    listing = "; ".join(f"{p.describe(b)} (id:{b.id})" for p, b in by_name[name])
+                    self.diagnostics.error(
+                        "screen-duplicate",
+                        f"'{name}' adlı birden fazla ekran var: {listing}",
+                        hint=(
+                            "ekran kimliklerini farklı yapın ya da birini overrides ile yeniden "
+                            "adlandırın"
+                        ),
+                        penpot=True,
+                    )
+                continue
+            self.screen_names[board.id] = name
+            for alias in (name, assignment.ident, board.name):
+                self.screen_aliases.setdefault(alias, name)
+            named.append((page, board, assignment, name))
+        return named
+
+    def _screen_ref(self, ref: str) -> str | None:
+        return self.screen_aliases.get(ref) or self.screen_aliases.get(pascal_case(ref))
+
+    # -- nodes -------------------------------------------------------------------------
+
+    def _node(
+        self, page: Page, shape: Shape, parent: Shape | None, ctx: _ScreenContext, form: str | None
+    ) -> ir.Node:
+        report = self._report(page, shape)
+        assignment = self.assignments.get(shape.id) if parent is not None else None
+        if assignment and assignment.role in SCREEN_ROLES:
+            assignment = None  # nested screens were reported in _find_screens
+        self._check_unsupported(page, shape, report)
+        child_form = form
+        if assignment and assignment.role is Role.FORM:
+            child_form = camel_case(assignment.ident)
+        children = tuple(
+            self._node(page, child, shape, ctx, child_form)
+            for child in convert.ordered_children(shape, page)
+        )
+        component = (
+            self.package.find_component(shape, self.file) if shape.get("componentId") else None
+        )
+        variant: tuple[tuple[str, str], ...] = ()
+        if component and isinstance(component.get("variantProperties"), list):
+            variant = tuple(
+                (str(v.get("name", "")), str(v.get("value", "")))
+                for v in component["variantProperties"]
+                if isinstance(v, dict)
+            )
+        kind = (
+            ir.NodeKind(shape.type)
+            if shape.type in ir.NodeKind._value2member_map_
+            else ir.NodeKind.RECT
+        )
+        node = ir.Node(
+            id=shape.id,
+            name=shape.name,
+            kind=kind,
+            rect=convert.relative_rect(shape, parent),
+            style=convert.style(shape, self.file, report),
+            role=assignment.role if assignment else None,
+            ident=assignment.ident if assignment else None,
+            java_name=camel_case(assignment.ident) if assignment else None,
+            flags=assignment.flags if assignment else (),
+            layout=convert.layout(shape, report),
+            sizing=convert.sizing(shape, report),
+            constraints=convert.constraints(shape, report),
+            text=convert.text(shape, report) if shape.type == "text" else None,
+            path=convert.path_data(shape, report) if shape.type in ("path", "bool") else None,
+            rotation=convert.num(shape.get("rotation")),
+            component=str(component.get("name")) if component else None,
+            variant=variant,
+            children=children,
+        )
+        if assignment:
+            ctx.controls.append(_Control(node, assignment, shape, form))
+        return node
+
+    def _check_unsupported(self, page: Page, shape: Shape, report: convert.Report) -> None:
+        if shape.get("maskedGroup"):
+            report(
+                "unsupported-mask",
+                "maske JavaFX'e çevrilmiyor; yedek görsel ya da yer tutucu kullanılacak",
+            )
+        if shape.type == "svg-raw":
+            report(
+                "unsupported-svg-raw",
+                "ham SVG çevrilmiyor; yedek görsel ya da yer tutucu kullanılacak",
+            )
+        visible_shadows = [
+            s for s in shape.get("shadow", []) if isinstance(s, dict) and not s.get("hidden")
+        ]
+        if len(visible_shadows) > 1:
+            report(
+                "unsupported-multi-shadow",
+                f"{len(visible_shadows)} gölge var; yalnızca biri birebir çevrilir",
+            )
+        if shape.get("blendMode") in convert.UNSUPPORTED_BLEND:
+            report(
+                "unsupported-blend",
+                f"'{shape.get('blendMode')}' karışım modunun JavaFX karşılığı yok",
+            )
+        if shape.type == "text" and any(
+            convert.num(n.get("letterSpacing")) != 0 for n in iter_text_nodes(shape.get("content"))
+        ):
+            report(
+                "unsupported-letter-spacing",
+                "harf aralığının JavaFX karşılığı yok; yok sayılacak",
+            )
+        for interaction in shape.interactions:
+            event = interaction.get("eventType")
+            action = interaction.get("actionType")
+            if event not in EVENT_TYPES or action not in NAVIGATION_ACTIONS:
+                report("value-unknown", f"tanınmayan etkileşim: {event!r} / {action!r}")
+            elif event != "click":
+                report(
+                    "unsupported-event",
+                    f"'{event}' olayı henüz desteklenmiyor; yalnızca click çevrilir",
+                )
+            if (
+                self.assignments.get(shape.id) is None
+                and event == "click"
+                and not self._inside_control(page, shape)
+            ):
+                self.diagnostics.warn(
+                    "interaction-without-role",
+                    f"'{shape.name}' tıklanınca '{action}' yapıyor ama rolü yok; etkileşim "
+                    "çevrilmeyecek",
+                    page.describe(shape),
+                    hint="öğeyi 'button:kimlik' ya da 'link:kimlik' olarak adlandırın",
+                    shape_id=shape.id,
+                    penpot=True,
+                )
+
+    def _inside_control(self, page: Page, shape: Shape) -> bool:
+        return any(
+            (a := self.assignments.get(s.id)) is not None
+            and a.role in CLICKABLE_ROLES | {Role.STATUS, Role.SWITCH}
+            for s in page.ancestry(shape)[:-1]
+        )
+
+    # -- fields and actions -------------------------------------------------------------
+
+    def _state_type(
+        self, ctx: _ScreenContext, java_name: str, default: str
+    ) -> tuple[JavaType, str, int]:
+        cfg = ctx.config.state.get(java_name)
+        expr = cfg.type if cfg else default
+        try:
+            jtype = parse_type(expr, self.user_types, allow_enum=True)
+        except TypeError_ as exc:
+            self._yaml_error(
+                f"{ctx.name}.state.{java_name}: {exc}",
+                "screens",
+                ctx.key,
+                "state",
+                java_name,
+                "type",
+            )
+            jtype = JavaType("String")
+        return jtype, (cfg.update if cfg else "event"), (cfg.maxRate if cfg else 30)
+
+    def _variant_enum(self, shape: Shape) -> str | None:
+        component = self.package.find_component(shape, self.file)
+        if not component or not component.get("variantId"):
+            return None
+        variant_id = component["variantId"]
+        source = self.package.file(str(shape.get("componentFile") or self.file.id)) or self.file
+        values: list[str] = []
+        for record in source.components.values():
+            if record.get("variantId") != variant_id or record.get("deleted"):
+                continue
+            for prop in record.get("variantProperties") or []:
+                if (
+                    isinstance(prop, dict)
+                    and str(prop.get("name", "")).lower() in STATE_PROPERTY_NAMES
+                ):
+                    value = str(prop.get("value", ""))
+                    if value.lower() in INTERACTION_STATES:
+                        continue  # Ek A rule 8: these become pseudo-classes, not values
+                    if value and value not in values:
+                        values.append(value)
+        return f"enum[{', '.join(values)}]" if values else None
+
+    def _fields_and_actions(
+        self, ctx: _ScreenContext
+    ) -> tuple[list[ir.FieldSpec], list[ir.ActionSpec]]:
+        fields: list[ir.FieldSpec] = []
+        radio_groups: dict[str, list[_Control]] = defaultdict(list)
+        clickables: list[_Control] = []
+        for control in ctx.controls:
+            role, node = control.assignment.role, control.node
+            name = node.java_name or "item"
+            if role in TEXT_INPUT_ROLES:
+                fields.append(ir.FieldSpec(name, ir.FieldKind.STRING, role, (node.id,)))
+            elif role in (Role.CHECKBOX, Role.TOGGLE):
+                fields.append(
+                    ir.FieldSpec(name, ir.FieldKind.BOOLEAN, role, (node.id,), default="false")
+                )
+            elif role is Role.RADIO:
+                radio_groups[camel_case(control.assignment.flag("group") or "selection")].append(
+                    control
+                )
+            elif role in (Role.COMBO, Role.LIST, Role.TABLE):
+                collection = ctx.config.collections.get(name)
+                item = JavaType("String")
+                if collection:
+                    try:
+                        item = parse_type(collection.item, self.user_types)
+                    except TypeError_ as exc:
+                        self._yaml_error(
+                            f"{ctx.name}.collections.{name}: {exc}",
+                            "screens",
+                            ctx.key,
+                            "collections",
+                            name,
+                        )
+                fields.append(
+                    ir.FieldSpec(name, ir.FieldKind.COLLECTION, role, (node.id,), type=item)
+                )
+            elif role is Role.DATE:
+                fields.append(ir.FieldSpec(name, ir.FieldKind.DATE, role, (node.id,)))
+            elif role in (Role.SLIDER, Role.PROGRESS):
+                fields.append(
+                    ir.FieldSpec(name, ir.FieldKind.DOUBLE, role, (node.id,), default="0")
+                )
+            elif role is Role.IMAGE:
+                fields.append(ir.FieldSpec(name, ir.FieldKind.URI, role, (node.id,)))
+            elif role is Role.LABEL:
+                if name in RESERVED_IDS:
+                    continue
+                if name in ctx.config.state:
+                    jtype, update, rate = self._state_type(ctx, name, "String")
+                    fields.append(
+                        ir.FieldSpec(
+                            name,
+                            ir.FieldKind.STATE,
+                            role,
+                            (node.id,),
+                            _plain_text(node),
+                            jtype,
+                            update,
+                            rate,
+                        )
+                    )
+                else:
+                    fields.append(
+                        ir.FieldSpec(
+                            name, ir.FieldKind.STRING, role, (node.id,), default=_plain_text(node)
+                        )
+                    )
+            elif role is Role.STATUS:
+                default = self._variant_enum(control.shape) or "enum[ON, OFF]"
+                jtype, update, rate = self._state_type(ctx, name, default)
+                fields.append(
+                    ir.FieldSpec(
+                        name, ir.FieldKind.STATE, role, (node.id,), "", jtype, update, rate
+                    )
+                )
+                if control.assignment.flag("clickable") or name in ctx.config.actions:
+                    clickables.append(control)
+            elif role is Role.SWITCH:
+                jtype, update, rate = self._state_type(ctx, name, "boolean")
+                fields.append(
+                    ir.FieldSpec(
+                        name, ir.FieldKind.STATE, role, (node.id,), "", jtype, update, rate
+                    )
+                )
+                clickables.append(control)
+            elif role in CLICKABLE_ROLES:
+                clickables.append(control)
+        for group, members in sorted(radio_groups.items()):
+            fields.append(
+                ir.FieldSpec(
+                    group,
+                    ir.FieldKind.SELECTION,
+                    Role.RADIO,
+                    tuple(m.node.id for m in members),
+                    options=tuple(m.node.java_name or "" for m in members),
+                )
+            )
+        known = {f.java_name for f in fields}
+        for state_name in sorted(ctx.config.state):
+            if state_name not in known:
+                jtype, update, rate = self._state_type(ctx, state_name, "String")
+                fields.append(
+                    ir.FieldSpec(state_name, ir.FieldKind.STATE, None, (), "", jtype, update, rate)
+                )
+        actions = [self._action(ctx, control, fields) for control in clickables]
+        handled = {c.node.java_name for c in clickables}
+        for action_name in ctx.config.actions:
+            if action_name not in handled:
+                self._yaml_error(
+                    f"{ctx.name}.actions.{action_name}: ekranda bu kimlikle buton, link, switch "
+                    "ya da status yok",
+                    "screens",
+                    ctx.key,
+                    "actions",
+                    action_name,
+                )
+        for collection_name in ctx.config.collections:
+            if not any(
+                f.java_name == collection_name and f.kind is ir.FieldKind.COLLECTION for f in fields
+            ):
+                self._yaml_error(
+                    f"{ctx.name}.collections.{collection_name}: ekranda bu kimlikle combo, list "
+                    "ya da table yok",
+                    "screens",
+                    ctx.key,
+                    "collections",
+                    collection_name,
+                )
+        return fields, actions
+
+    def _navigation(self, ctx: _ScreenContext, control: _Control) -> ir.Navigation | None:
+        shapes = [
+            control.shape,
+            *[
+                s
+                for s in ctx.page.walk(control.shape)
+                if s is not control.shape and s.id not in self.assignments
+            ],
+        ]
+        for shape in shapes:
+            for interaction in shape.interactions:
+                if interaction.get("eventType") != "click":
+                    continue
+                action = interaction.get("actionType")
+                destination = interaction.get("destination")
+                target = self.screen_names.get(str(destination)) if destination else None
+                where = ctx.page.describe(shape)
+                if action == "prev-screen":
+                    return ir.Navigation(ir.NavigationKind.BACK)
+                if action == "close-overlay":
+                    return ir.Navigation(ir.NavigationKind.CLOSE_DIALOG, target)
+                if action == "open-url":
+                    return ir.Navigation(
+                        ir.NavigationKind.OPEN_URL, url=str(interaction.get("url", ""))
+                    )
+                if action in ("navigate", "open-overlay", "toggle-overlay"):
+                    if target is None:
+                        self.diagnostics.warn(
+                            "navigation-target",
+                            f"'{shape.name}' bağının hedefi bir ekran değil; bağ yok sayıldı",
+                            where,
+                            hint="hedef board'u 'screen:Ad' ya da 'dialog:Ad' olarak adlandırın",
+                            shape_id=shape.id,
+                            penpot=True,
+                        )
+                        continue
+                    kind = (
+                        ir.NavigationKind.GO_TO
+                        if action == "navigate"
+                        else ir.NavigationKind.OPEN_DIALOG
+                    )
+                    return ir.Navigation(kind, target)
+        return None
+
+    def _action(
+        self, ctx: _ScreenContext, control: _Control, fields: list[ir.FieldSpec]
+    ) -> ir.ActionSpec:
+        role, node = control.assignment.role, control.node
+        ident = node.java_name or "action"
+        cfg: ActionConfig | None = ctx.config.actions.get(ident)
+        path = ("screens", ctx.key, "actions", ident)
+        navigation = self._navigation(ctx, control) if role in CLICKABLE_ROLES else None
+        if role is Role.SWITCH:
+            java_name, kind = f"request{ident[:1].upper()}{ident[1:]}", ir.ActionKind.COMMAND
+        elif role is Role.STATUS:
+            java_name, kind = f"press{ident[:1].upper()}{ident[1:]}", ir.ActionKind.COMMAND
+        else:
+            java_name = ident
+            kind = ir.ActionKind.NAVIGATION if navigation else ir.ActionKind.BACKEND
+        if cfg is not None:
+            kind = ir.ActionKind(cfg.kind)
+            if kind is ir.ActionKind.NAVIGATION and navigation is None:
+                self._yaml_error(
+                    f"{ctx.name}.actions.{ident}: kind navigation ama Penpot'ta prototip bağı yok",
+                    *path,
+                    "kind",
+                )
+                kind = ir.ActionKind.BACKEND
+        request: tuple[ir.DataField, ...] = ()
+        if kind in (ir.ActionKind.BACKEND, ir.ActionKind.COMMAND):
+            value_fields = {f.java_name: f for f in fields if _is_input(f)}
+            if role is Role.SWITCH:
+                state = next((f for f in fields if f.java_name == ident), None)
+                request = (
+                    ir.DataField(
+                        "value", state.type if state and state.type else JavaType("boolean")
+                    ),
+                )
+            elif cfg is not None and cfg.request is not None:
+                chosen = []
+                for index, name in enumerate(cfg.request):
+                    spec = value_fields.get(name)
+                    if spec is None:
+                        self._yaml_error(
+                            f"{ctx.name}.actions.{ident}.request: '{name}' ekranda bir giriş "
+                            "alanı değil",
+                            *path,
+                            "request",
+                            index,
+                            hint=f"ekrandaki alanlar: {', '.join(sorted(value_fields)) or 'yok'}",
+                        )
+                        continue
+                    chosen.append(spec)
+                request = tuple(_data_field(f) for f in chosen)
+            elif role in CLICKABLE_ROLES:
+                in_form = [f for f in fields if _is_input(f) and _form_of(ctx, f) == control.form]
+                scope = in_form if control.form is not None else [f for f in fields if _is_input(f)]
+                request = tuple(_data_field(f) for f in scope)
+        response: tuple[ir.DataField, ...] = ()
+        on_success = None
+        if cfg is not None:
+            response = self._data_fields(cfg.response, (*path, "response"))
+            if cfg.onSuccess is not None:
+                on_success = self._screen_ref(cfg.onSuccess)
+                if on_success is None:
+                    self._yaml_error(
+                        f"{ctx.name}.actions.{ident}.onSuccess: '{cfg.onSuccess}' adlı ekran yok",
+                        *path,
+                        "onSuccess",
+                        hint=f"ekranlar: {', '.join(sorted(set(self.screen_names.values())))}",
+                    )
+        return ir.ActionSpec(
+            java_name=java_name,
+            kind=kind,
+            node_ids=(node.id,),
+            request=request,
+            response=response,
+            navigation=navigation if kind is ir.ActionKind.NAVIGATION else None,
+            on_success=on_success,
+        )
+
+    def _data_fields(
+        self, raw: dict[str, str], path: tuple[str | int, ...]
+    ) -> tuple[ir.DataField, ...]:
+        out = []
+        for name, expr in raw.items():
+            try:
+                out.append(ir.DataField(camel_case(name), parse_type(expr, self.user_types)))
+            except TypeError_ as exc:
+                self._yaml_error(f"{'.'.join(str(p) for p in path[1:])}.{name}: {exc}", *path, name)
+        return tuple(out)
+
+    def _check_members(
+        self, ctx: _ScreenContext, fields: list[ir.FieldSpec], actions: list[ir.ActionSpec]
+    ) -> None:
+        idents: dict[str, list[_Control]] = defaultdict(list)
+        for control in ctx.controls:
+            idents[control.node.java_name or ""].append(control)
+        for name, controls in sorted(idents.items()):
+            if len(controls) > 1:
+                listing = "; ".join(
+                    f"{ctx.page.describe(c.shape)} (id:{c.shape.id})" for c in controls
+                )
+                self.diagnostics.error(
+                    "id-duplicate",
+                    f"'{ctx.name}' ekranında '{name}' kimliği {len(controls)} kez geçiyor: "
+                    f"{listing}",
+                    hint="her etkileşimli öğeye ekran içinde tek bir kimlik verin",
+                    shape_id=controls[1].shape.id,
+                    penpot=True,
+                )
+        members: dict[str, str] = {"errorMessage": "ayrılmış özellik"}
+        entries = [(f.java_name, f"alan ({f.role or 'state'})") for f in fields]
+        for action in actions:
+            entries.append((action.java_name, "eylem metodu"))
+            if action.kind in (ir.ActionKind.BACKEND, ir.ActionKind.COMMAND):
+                entries.append(
+                    (f"{action.java_name}Running", f"'{action.java_name}' eyleminin durum özelliği")
+                )
+        for name, what in entries:
+            if name in members and name != "errorMessage":
+                self.diagnostics.error(
+                    "member-collision",
+                    f"'{ctx.name}' ekranında '{name}' adı iki kez üretilecek: {members[name]} ve "
+                    f"{what}",
+                    hint="kimliklerden birini değiştirin",
+                    penpot=True,
+                )
+            members.setdefault(name, what)
+
+    # -- design-level ------------------------------------------------------------------
+
+    def _types(self) -> tuple[ir.TypeSpec, ...]:
+        specs = []
+        for name, members in self.config.types.items():
+            specs.append(
+                ir.TypeSpec(pascal_case(name), self._data_fields(members, ("types", name)))
+            )
+        return tuple(specs)
+
+    def _colors(self) -> tuple[tuple[str, ir.Color], ...]:
+        out: dict[str, ir.Color] = {}
+
+        def put(name: str, value: ir.Color) -> None:
+            key, n = name, 2
+            while key in out:
+                key, n = f"{name}-{n}", n + 1
+            out[key] = value
+
+        for record in self.file.colors.values():
+            c = convert.color(record.get("color"), record.get("opacity", 1))
+            if c is not None:
+                put(
+                    kebab_case(
+                        f"{record.get('path', '')} {record.get('name', '')}", fallback="color"
+                    ),
+                    c,
+                )
+        tokens = self.file.tokens or TokenLibrary()
+        resolved = tokens.resolve_active(self.diagnostics, f"dosya '{self.file.name}' tokens.json")
+        active = tokens.active_tokens()
+        for name, value in resolved.items():
+            if active[name].type == "color":
+                c = convert.color(value) if isinstance(value, str) else None
+                if c is not None:
+                    put(kebab_case(name, fallback="color"), c)
+        return tuple(out.items())
+
+    def _start_screen(self, screens: list[ir.Screen]) -> str:
+        start = self.config.project.startScreen
+        if start is not None:
+            resolved = self._screen_ref(start)
+            if resolved is not None:
+                return resolved
+            self._yaml_error(
+                f"project.startScreen: '{start}' adlı ekran yok", "project", "startScreen"
+            )
+        for page in self.file.pages:
+            for flow in page.flows:
+                name = self.screen_names.get(str(flow.get("startingFrame")))
+                if name:
+                    return name
+        regular = [s for s in screens if not s.dialog]
+        return (regular or screens)[0].name if screens else "Main"
+
+    def _check_config_screens(self) -> None:
+        for key in self.config.screens:
+            if key not in self.screen_aliases:
+                self._yaml_error(
+                    f"screens: '{key}' adlı ekran tasarımda yok",
+                    "screens",
+                    key,
+                    hint=f"ekranlar: {', '.join(sorted(set(self.screen_names.values()))) or 'yok'}",
+                )
+
+    def run(self) -> Analysis:
+        self._resolve_overrides()
+        self._assign_roles()
+        found = self._find_screens()
+        if not found:
+            boards = [f"{p.name}/{b.name}" for p in self.file.pages for b in p.top_level_boards()]
+            self.diagnostics.error(
+                "no-screens",
+                "Tasarımda ekran bulunamadı",
+                f"dosya '{self.file.name}'",
+                hint="sayfanın en üst seviyesindeki board'ları 'screen:Ad' olarak adlandırın "
+                "ya da p2fx.yaml overrides ile rol verin. Üst düzey board'lar: "
+                + ", ".join(boards[:10]),
+                penpot=True,
+            )
+        named = self._register_screens(found)
+        screens: list[ir.Screen] = []
+        screen_shapes: dict[str, tuple[Page, Shape]] = {}
+        for page, board, assignment, name in named:
+            key = name if name in self.config.screens else assignment.ident
+            screen_config = self.config.screens.get(key) or ScreenConfig()
+            ctx = _ScreenContext(page, board, name, screen_config, key)
+            root = self._node(page, board, None, ctx, None)
+            fields, actions = self._fields_and_actions(ctx)
+            self._check_members(ctx, fields, actions)
+            load = (
+                self._data_fields(screen_config.load.response, ("screens", key, "load", "response"))
+                if screen_config.load
+                else ()
+            )
+            if any(
+                a.kind in (ir.ActionKind.BACKEND, ir.ActionKind.COMMAND) for a in actions
+            ) and not any(c.node.java_name == "errorMessage" for c in ctx.controls):
+                self.diagnostics.info(
+                    "no-error-label",
+                    f"'{name}' ekranında label:errorMessage yok; backend hataları ekranda "
+                    "görünmeyecek",
+                    page.describe(board),
+                    hint="ekrana 'label:errorMessage' adlı bir metin ekleyin",
+                    shape_id=board.id,
+                    penpot=True,
+                )
+            background = page.background
+            screens.append(
+                ir.Screen(
+                    name=name,
+                    constant=constant_case(name),
+                    penpot_id=board.id,
+                    page=page.name,
+                    board=board.name,
+                    dialog=assignment.role is Role.DIALOG,
+                    root=root,
+                    fields=tuple(fields),
+                    actions=tuple(actions),
+                    load=load,
+                    background=convert.color(background) if background else None,
+                )
+            )
+            screen_shapes[name] = (page, board)
+        self._check_config_screens()
+        project = self.config.project
+        design = ir.Design(
+            project=ir.ProjectSpec(
+                group_id=project.groupId,
+                artifact_id=project.artifactId,
+                package=project.package,
+                name=project.name or self.file.name,
+                javafx_version=project.javafxVersion,
+                javafx_sdk=project.javafxSdk,
+                start_screen=self._start_screen(screens),
+            ),
+            screens=tuple(screens),
+            types=self._types(),
+            colors=self._colors(),
+            fonts=_fonts(screens),
+            font_dirs=tuple(sorted(self.config.fonts.items())),
+        )
+        return Analysis(
+            self.package,
+            self.file,
+            self.config_file,
+            design,
+            self.diagnostics,
+            self.assignments,
+            screen_shapes,
+        )
+
+
+def _is_auto_named(shape: Shape) -> bool:
+    """Penpot names text layers after their content; such a name is not a role."""
+    content = "".join(str(n.get("text", "")) for n in iter_text_nodes(shape.get("content")))
+    return bool(content.strip()) and " ".join(content.split()) == " ".join(shape.name.split())
+
+
+def _plain_text(node: ir.Node) -> str:
+    for candidate in node.walk():
+        if candidate.text is not None and (candidate is node or candidate.role is None):
+            return candidate.text.plain
+    return ""
+
+
+def _form_of(ctx: _ScreenContext, spec: ir.FieldSpec) -> str | None:
+    for control in ctx.controls:
+        if control.node.id in spec.node_ids:
+            return control.form
+    return None
+
+
+def _is_input(spec: ir.FieldSpec) -> bool:
+    """A value the user enters: labels, progress bars and images are outputs."""
+    return spec.kind in VALUE_KINDS and spec.role not in OUTPUT_ROLES
+
+
+def _data_field(spec: ir.FieldSpec) -> ir.DataField:
+    return ir.DataField(
+        spec.java_name, JavaType(VALUE_KINDS[spec.kind]), sensitive=spec.role is Role.PASSWORD
+    )
+
+
+def _fonts(screens: list[ir.Screen]) -> tuple[tuple[str, tuple[int, ...]], ...]:
+    fonts: dict[str, set[int]] = defaultdict(set)
+    for screen in screens:
+        for node in screen.root.walk():
+            if node.text:
+                for paragraph in node.text.paragraphs:
+                    for run in paragraph.runs:
+                        fonts[run.font_family].add(run.font_weight)
+    return tuple((family, tuple(sorted(weights))) for family, weights in sorted(fonts.items()))
+
+
+def screen_summary(analysis: Analysis) -> list[dict[str, Any]]:
+    """Plain data for `inspect` and tests."""
+    out = []
+    for screen in analysis.design.screens:
+        roles: dict[str, int] = defaultdict(int)
+        for node in screen.root.walk():
+            if node.role and node is not screen.root:
+                roles[node.role.value] += 1
+        out.append(
+            {
+                "name": screen.name,
+                "dialog": screen.dialog,
+                "page": screen.page,
+                "board": screen.board,
+                "roles": dict(sorted(roles.items())),
+                "fields": [f.java_name for f in screen.fields],
+                "actions": [(a.java_name, a.kind.value) for a in screen.actions],
+            }
+        )
+    return out
+
+
+def render_screen_summary(analysis: Analysis) -> str:
+    """The screens/roles part of `p2fx inspect`."""
+    design = analysis.design
+    lines = [f"Ekranlar ({analysis.penpot_file.name}): {len(design.screens)}"]
+    for item in screen_summary(analysis):
+        kind = "dialog" if item["dialog"] else "ekran"
+        start = ", başlangıç" if item["name"] == design.project.start_screen else ""
+        lines.append(f"  - {item['name']} ({kind}{start}) [{item['page']} / {item['board']}]")
+        roles = ", ".join(f"{role} {count}" for role, count in item["roles"].items())
+        lines.append(f"      Roller: {roles or 'yok'}")
+        lines.append(f"      Alanlar: {', '.join(item['fields']) or 'yok'}")
+        actions = ", ".join(f"{name} ({kind_})" for name, kind_ in item["actions"])
+        lines.append(f"      Eylemler: {actions or 'yok'}")
+    errors = sum(1 for d in analysis.diagnostics if d.severity.value == "hata")
+    warnings = sum(1 for d in analysis.diagnostics if d.severity.value == "uyarı")
+    if errors or warnings:
+        lines.append(f"  Anlam sorunları: {errors} hata, {warnings} uyarı (ayrıntı: p2fx lint)")
+    return "\n".join(lines) + "\n"

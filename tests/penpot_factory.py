@@ -482,7 +482,15 @@ class DesignBuilder:
             shape.update({"hideFillOnExport": False, "showContent": False, "hideInViewer": False})
         shape.update(extra)
         page.shapes[sid] = shape
-        parent_shape["shapes"].append(sid)
+        # Penpot keeps flex row/column children in reverse visual order (SPEC 2.3), so a
+        # child added later (visually after) goes to the front of `shapes`.
+        if parent_shape.get("layout") == "flex" and parent_shape.get("layoutFlexDir", "row") in (
+            "row",
+            "column",
+        ):
+            parent_shape["shapes"].insert(0, sid)
+        else:
+            parent_shape["shapes"].append(sid)
         return sid
 
     def add_object(self, data: bytes, content_type: str, ext: str) -> str:
@@ -915,3 +923,227 @@ def assert_close(a: Any, b: Any, path: str = "$", tol: float = 2e-4) -> None:
             raise AssertionError(f"{path}: {a!r} != {b!r}")
     elif a != b:
         raise AssertionError(f"{path}: {a!r} != {b!r}")
+
+
+WHITE = [{"fillColor": "#FFFFFF", "fillOpacity": 1}]
+BLUE = [{"fillColor": "#0066CC", "fillOpacity": 1}]
+
+
+def _flex(direction: str, gap: float, pad: float = 0, **extra: Any) -> dict[str, Any]:
+    return {
+        "layout": "flex",
+        "layoutFlexDir": direction,
+        "layoutGap": {"rowGap": gap, "columnGap": gap},
+        "layoutPadding": {"p1": pad, "p2": pad, "p3": pad, "p4": pad},
+        "layoutPaddingType": "simple",
+        "layoutWrapType": "nowrap",
+        **extra,
+    }
+
+
+def build_login(builder: DesignBuilder | None = None) -> DesignBuilder:
+    """SPEC Ek B: the Stage 3 input."""
+    b = builder or DesignBuilder()
+    f = b.file("Login example")
+    page = b.page(f, "Screens")
+    login = b.add(
+        page,
+        "frame",
+        "screen:Login",
+        x=0,
+        y=0,
+        w=400,
+        h=480,
+        fills=WHITE,
+        **_flex("column", 12, 24, layoutAlignItems="center", layoutJustifyContent="center"),
+    )
+    b.add(
+        page,
+        "text",
+        "Hoş geldiniz",
+        login,
+        x=24,
+        y=24,
+        w=352,
+        h=30,
+        content=text_content("Hoş geldiniz", size="24", weight="700"),
+        growType="auto-height",
+    )
+    form = b.add(
+        page,
+        "frame",
+        "form:credentials",
+        login,
+        x=24,
+        y=66,
+        w=352,
+        h=220,
+        layoutItemHSizing="fill",
+        **_flex("column", 12),
+    )
+    user = b.add(
+        page,
+        "frame",
+        "input:username",
+        form,
+        x=24,
+        y=66,
+        w=352,
+        h=40,
+        layoutItemHSizing="fill",
+        fills=WHITE,
+        strokes=[{"strokeColor": "#CCCCCC", "strokeWidth": 1, "strokeAlignment": "inner"}],
+    )
+    b.add(
+        page,
+        "text",
+        "Kullanıcı adı",
+        user,
+        x=36,
+        y=76,
+        w=200,
+        h=20,
+        content=text_content("Kullanıcı adı"),
+    )
+    pwd = b.add(page, "frame", "password:password", form, x=24, y=118, w=352, h=40, fills=WHITE)
+    b.add(page, "text", "Parola", pwd, x=36, y=128, w=200, h=20, content=text_content("Parola"))
+    button = b.add(
+        page,
+        "frame",
+        "button:login",
+        form,
+        x=24,
+        y=170,
+        w=352,
+        h=40,
+        fills=BLUE,
+        r1=6,
+        r2=6,
+        r3=6,
+        r4=6,
+    )
+    b.add(
+        page,
+        "text",
+        "Giriş yap",
+        button,
+        x=150,
+        y=180,
+        w=80,
+        h=20,
+        content=text_content("Giriş yap"),
+    )
+    b.add(
+        page,
+        "text",
+        "label:errorMessage",
+        form,
+        x=24,
+        y=222,
+        w=352,
+        h=20,
+        content=text_content(" "),
+    )
+    b.add(page, "frame", "screen:Dashboard", x=500, y=0, w=800, h=600, fills=WHITE)
+    return b
+
+
+LOGIN_YAML = """\
+project:
+  package: com.example.login
+screens:
+  Login:
+    actions:
+      login:
+        kind: backend
+        request: [username, password]
+        response: { displayName: String }
+        onSuccess: Dashboard
+"""
+
+
+def build_control_panel(builder: DesignBuilder | None = None) -> DesignBuilder:
+    """ADR-005: status indicator, switch, high-rate value, input and a command button."""
+    b = builder or DesignBuilder()
+    f = b.file("Control panel")
+    components_page = b.page(f, "Components")
+    variant_id = b.new_id()
+    variants = {}
+    for state in ("On", "Off", "Fault", "Disabled"):  # Disabled is not a value (Ek A rule 8)
+        main = b.add(components_page, "frame", f"Pump, {state}", x=0, y=0, w=80, h=32)
+        comp_id = b.new_id()
+        f.components[comp_id] = {
+            "id": comp_id,
+            "name": "Pump",
+            "path": "Status",
+            "mainInstanceId": main,
+            "mainInstancePage": components_page.id,
+            "variantId": variant_id,
+            "variantProperties": [{"name": "State", "value": state}],
+        }
+        variants[state] = comp_id
+    page = b.page(f, "Screens")
+    panel = b.add(
+        page,
+        "frame",
+        "screen:ControlPanel",
+        x=0,
+        y=0,
+        w=640,
+        h=400,
+        fills=WHITE,
+        **_flex("column", 16, 24),
+    )
+    status = b.add(
+        page,
+        "frame",
+        "status:pump {clickable}",
+        panel,
+        x=24,
+        y=24,
+        w=80,
+        h=32,
+        componentId=variants["On"],
+        componentFile=f.id,
+        fills=[{"fillColor": "#22AA44", "fillOpacity": 1}],
+    )
+    b.add(page, "text", "Pompa", status, x=30, y=30, w=60, h=20, content=text_content("Pompa"))
+    b.add(page, "frame", "switch:valve", panel, x=24, y=72, w=60, h=30)
+    b.add(
+        page,
+        "text",
+        "label:pressure {format=%.1f bar}",
+        panel,
+        x=24,
+        y=118,
+        w=200,
+        h=20,
+        content=text_content("0.0 bar"),
+    )
+    b.add(page, "frame", "input:setpoint", panel, x=24, y=154, w=200, h=36)
+    apply = b.add(page, "frame", "button:apply", panel, x=24, y=206, w=120, h=36, fills=BLUE)
+    b.add(page, "text", "Uygula", apply, x=40, y=214, w=60, h=20, content=text_content("Uygula"))
+    b.add(
+        page,
+        "text",
+        "label:errorMessage",
+        panel,
+        x=24,
+        y=258,
+        w=300,
+        h=20,
+        content=text_content(" "),
+    )
+    return b
+
+
+CONTROL_PANEL_YAML = """\
+screens:
+  ControlPanel:
+    state:
+      pressure: { type: double, update: stream, maxRate: 30 }
+    actions:
+      apply:
+        kind: command
+        request: [setpoint]
+"""
