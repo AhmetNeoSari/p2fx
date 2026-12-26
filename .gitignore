@@ -1,0 +1,30 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+
+# Taşıma paketi içerikleri (git'e girmez, pack.py üretir)
+wheel/
+maven-repo/
+
+# Maven / Java
+target/
+
+# Örnek tasarımlar (lisans/gizlilik: git'e girmez)
+samples/public/
+samples/private/
+
+# Obsidian kişisel çalışma alanı durumu
+penpot_to_javafx_converter_doc/.obsidian/workspace*.json
+
+# Editör / işletim sistemi
+.idea/
+.vscode/
+*.swp
+.DS_Store
