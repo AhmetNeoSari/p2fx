@@ -1,0 +1,14 @@
+# Runtime dependencies, exact pins including transitive ones (SPEC 9.2).
+# After changing a pin, re-run the glibc check (scripts/fetch_wheels.py, Stage 11).
+annotated-types==0.8.0
+Jinja2==3.1.6
+MarkupSafe==3.0.4
+pillow==13.0.0
+pydantic==2.14.4
+pydantic_core==2.50.5
+PyYAML==6.0.5
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+zstandard==0.26.0
+# Build backend: needed for `pip install --no-build-isolation -e .` on the offline machine.
+setuptools==84.2.1

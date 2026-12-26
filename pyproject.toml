@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "penpot2fx"
+dynamic = ["version"]
+description = "Converts Penpot (.penpot) designs into MVVM JavaFX projects targeting Java 11"
+readme = "SPEC.md"
+requires-python = ">=3.12,<3.13"
+# Exact pins live in requirements.txt; only lower bounds here.
+dependencies = [
+    "Jinja2>=3.1",
+    "pydantic>=2.0",
+    "PyYAML>=6.0",
+    "zstandard>=0.22",
+    "pillow>=10.0",
+]
+
+[project.scripts]
+p2fx = "penpot2fx.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "penpot2fx.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers --strict-config"
+filterwarnings = ["error"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+# Python only: ruff would otherwise also format Markdown (SPEC, vault, Welcome.md).
+extend-exclude = ["*.md"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF", "PL", "PT"]
+# RUF001-003 flag Turkish letters in user-facing messages as ambiguous.
+ignore = ["RUF001", "RUF002", "RUF003", "PLR2004"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src", "tests"]
+mypy_path = "src"
