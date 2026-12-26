@@ -17,6 +17,8 @@ Tek Login ekranı: 5 modül, FXML, temel CSS, ViewModel, mock.
 - [ ] Contract arayüzleri, `NotImplemented`, `Backend` + ServiceLoader
 - [ ] Mock backend (gecikme, `-Dapp.mock.fail`), real iskelet
 - [ ] `Launcher`, backend seçimi
+- [ ] Eklenti sürümleri Maven 3.5.4 ile uyumlu; Maven 3.5.4 / 3.6.3 / 3.9.9 ile derleme
+- [ ] (ADR-005 onaylanırsa) `ControlPanel`: status, switch, yüksek frekanslı label, input, komut
 - [ ] Derleme testi: JDK 21 `--release 11` ve JDK 11; JavaFX 17.0.21
 - [ ] `backend` içine `import javafx` derlenmez testi
 - [ ] Ek B beklenen davranışları 1-5

@@ -8,12 +8,18 @@ guncelleme: 2026-12-26
 
 | # | Ne | Neden | Gelene kadar varsayım | Durum |
 |---|---|---|---|---|
-| 1 | Maven'ı PATH'e alma tercihi: A) `ln -s ~/.m2/wrapper/dists/apache-maven-3.9.9/3477a4f1/apache-maven-3.9.9/bin/mvn ~/.local/bin/mvn` ya da B) `sudo apt install maven` | Stage 3'ten itibaren üretilen proje `mvn` ile derlenecek | Testler önbellekteki Maven 3.9.9'u tam yoluyla çağırır | açık |
-| 2 | Kullanılacak font dosyaları (`fonts/`) | Font `.penpot` paketinde yok (SPEC 2.3) | Sistem fontuna düşülür, raporlanır | Stage 6'da |
-| 3 | Ekran referans görselleri (`reference/<Ekran>.png`) | Görsel test (SPEC 10.1) | Görsel test atlanır | Stage 6 / 10'da |
-| 4 | İş makinesinde `gtk3` kurulu mu? | JavaFX GTK 3 ister (SPEC 9.1) | `setup_offline.sh` denetleyip söyler | Stage 11'de |
-| 5 | İş makinesindeki JDK 11 ve Maven'ın tam sürümleri (`java -version`, `mvn -version`) | Maven eklenti sürümlerini uyumlu seçmek için | JDK 11 + Maven ≥ 3.6.3 | Stage 11'den önce |
-| 6 | RHEL 8 uyumlu, ağı kapalı container'da sınama olanağı (docker/podman) | SPEC 9.4 | Bu makinede container denenmedi | Stage 11'de |
+| 1 | [[ADR-005 Canlı durum ve komut modeli]] onayı | Üretilen kodun kullanıcıya bakan biçimini değiştiriyor | Stage 1 bundan etkilenmez; Stage 2'den önce gerekli | açık |
+| 2 | Yüksek frekans ne kadar, ekranda kaç canlı değer var? | Arayüzde birleştirme ve sınırlama tasarımı | Değer başına ≤ 100 Hz, ≤ 200 değer, arayüz yenilemesi ≤ 30/sn | açık |
+| 3 | İş makinesinde `mvn -version` çıktısı | Eklenti sürümlerini uyumlu seçmek ([[ADR-002 Hedef ortam ve açık soruların cevapları]]) | Maven 3.5.4 ile de çalışacak eklentiler | açık |
+| 4 | İş yerinde kurumsal Maven deposu (Nexus / Artifactory) var mı? `~/.m2/settings.xml` içinde `<mirror>` var mı? | Varsa JavaFX jar'ları ve eklentiler oradan gelir; `maven-repo/` taşımak gerekmeyebilir | Yok; `maven-repo/` taşınır | açık |
+| 5 | Kullanılacak font dosyaları (`fonts/`) | Font `.penpot` paketinde yok (SPEC 2.3) | Sistem fontuna düşülür, raporlanır | Stage 6'da |
+| 6 | Ekran referans görselleri (`reference/<Ekran>.png`) | Görsel test (SPEC 10.1) | Şu an yok. Stage 1'de `.penpot` içindeki küçük resimlerin (thumbnails) referans olarak kullanılıp kullanılamayacağına bakılacak; olmazsa görsel test atlanır | Stage 6 / 10'da |
+| 7 | İş makinesinde `gtk3` kurulu mu? | JavaFX GTK 3 ister (SPEC 9.1) | `setup_offline.sh` denetleyip söyler | Stage 11'de |
+
+## Kapananlar
+- ~~Maven'ı geliştirme makinesinde PATH'e alma~~ → kullanıcı serbest bıraktı, `~/.local/bin/mvn` (2026-12-26).
+- ~~Hedefteki Java sürümü~~ → 11.
+- ~~Container ile sınama~~ → hedefte Docker istenmiyor; yalnızca Python yolu ([[ADR-002 Hedef ortam ve açık soruların cevapları]]).
 
 ## Gelmeyecek olanlar
-- **İş yerinden gerçek `.penpot` dosyası:** çıkarılamıyor ([[ADR-002 Hedef ortam ve açık soruların cevapları]]). Sürüm 2 / 3 düzeni yapay dosyayla sınanır.
+- **İş yerinden gerçek `.penpot` dosyası:** çıkarılamıyor. Sürüm 2 / 3 düzeni yapay dosyayla sınanır.

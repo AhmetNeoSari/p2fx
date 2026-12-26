@@ -14,9 +14,12 @@ stage: 11
 - [ ] `scripts/pack.py`: boş yerel depoyla `maven-repo/` doldur, tek `tar.gz`, SHA-256
 - [ ] JavaFX linux jar'ları ve `.so` glibc denetimi
 - [ ] `scripts/setup_offline.sh`: root istemez, ön koşulları (python3.12, venv, ensurepip, JDK 11, gtk3) toplu denetler
-- [ ] `KURULUM.md`
+- [ ] `maven-repo/` içinden `_remote.repositories` dosyalarını sil (yoksa çevrimdışı Maven, başka depo kimliğiyle inen eserleri reddedebilir)
+- [ ] `offline-settings.xml`: `localRepository` taşınan `maven-repo/`'yu gösterir, `offline` açık. Hedefte `mvn -o -s offline-settings.xml ...`; kurumsal `settings.xml` karışmaz
+- [ ] Üretilen projeyi burada Maven 3.5.4, 3.6.3 ve 3.9.9 ile çevrimdışı derle
+- [ ] `KURULUM.md`: hedefte Maven nasıl kullanılır (adım adım)
 - [ ] Maven arşivi: iş makinesinde Maven var, varsayılan olarak pakete girmez (bkz. [[ADR-002 Hedef ortam ve açık soruların cevapları]])
-- [ ] Ağı kapalı RHEL 8 uyumlu container'da sınama
+- [ ] Sınama: ağı kapalı temiz klasörde kurulum. Container yalnızca geliştirme makinesinde ve isteğe bağlı (hedefte Docker yok)
 
 ## Kabul ölçütleri
 Ağ kapalıyken temiz klasörde kurulup proje üretir ve derler; bütün ikililer glibc 2.28 ile çalışır

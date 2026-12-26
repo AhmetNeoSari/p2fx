@@ -12,8 +12,9 @@ tarih: 2026-12-26
 | Python | `~/.local/bin/python3.12` → CPython 3.12.16 (uv) | `.venv` bununla kuruldu. Conda'daki 3.12.4 kullanılmadı. |
 | Java | OpenJDK 21.0.7 (sistem) | `--release 11` ile derlemek için |
 | JDK 11 | Sistemde yalnızca JRE vardı (`javac` yok) | Temurin 11.0.33.1, sudo kullanmadan `~/.local/opt/jdk-11.0.33.1+1` klasörüne kuruldu (kullanıcı izin verdi). PATH'te değil; `JAVA_HOME` ile kullanılır. |
-| Maven | PATH'te yok | `~/.m2/wrapper/dists/apache-maven-3.9.9/3477a4f1/apache-maven-3.9.9/bin/mvn` çalışıyor. Bkz. [[Kullanıcıdan Beklenenler]] |
+| Maven | Başta PATH'te yoktu | Önbellekteki 3.9.9'a bağ: `~/.local/bin/mvn` (kullanıcı serbest bıraktı) |
 | git | 2.25.1 | |
+| Docker | Kurulu, ama kullanıcının erişim yetkisi yok | Şart değil; bkz. [[ADR-002 Hedef ortam ve açık soruların cevapları]] |
 
 ## Tuzak: ROS `PYTHONPATH`
 Kabukta ROS Foxy etkin: `PYTHONPATH=/opt/ros/foxy/lib/python3.8/site-packages`. Bu yol `.venv` içine de sızıyor; ilk kurulumda `pip freeze` ROS paketlerini listeledi. pip, bu yoldaki paketleri "zaten kurulu" sayıp kurulumu atlayabilir.

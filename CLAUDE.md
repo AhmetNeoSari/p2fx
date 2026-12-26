@@ -38,7 +38,7 @@ Java tarafı (Stage 3'ten itibaren):
 
 ```bash
 export JAVA_HOME=~/.local/opt/jdk-11.0.33.1+1          # JDK 11 (Temurin), PATH'te değil
-MVN=~/.m2/wrapper/dists/apache-maven-3.9.9/3477a4f1/apache-maven-3.9.9/bin/mvn
+mvn -version                                            # 3.9.9, ~/.local/bin/mvn (önbellekteki dağıtıma bağ)
 # Sistem JDK'sı 21: /usr/lib/jvm/java-21-openjdk-amd64 (--release 11 ile de derle)
 ```
 
