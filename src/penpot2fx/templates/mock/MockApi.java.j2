@@ -1,0 +1,92 @@
+// {{ note }}
+package {{ p.mock }};
+
+{% for imp in imports %}
+import {{ imp }};
+{% endfor %}
+
+/** Mock of {@link {{ s.api }}}: answers after a short delay with sample values. */
+public class Mock{{ s.api }} implements {{ s.api }} {
+{% if s.listener %}
+    private final List<{{ s.listener }}> listeners = new CopyOnWriteArrayList<>();
+{% for st in states %}
+    private volatile {{ st.prop.value_type.text }} {{ st.prop.name }} = {{ st.initial }};
+{% endfor %}
+{% for st in states if st.walk %}
+    private final Random {{ st.prop.name }}Random = new Random({{ st.seed }}L);
+{% endfor %}
+    private ScheduledFuture<?> ticker;
+{% endif %}
+{% for a in s.actions if a.calls_backend %}
+
+    @Override
+    public CompletionStage<{{ a.response.name if a.response else "Void" }}> {{ a.method }}({{ a.request.name }} request) {
+        return MockSupport.respond({{ s.name|jstr }}, {{ a.method|jstr }}, () -> {
+{% if a.state_target and a.role.value == "switch" %}
+            {{ a.state_target }} = request.{{ a.request.fields[0].getter }}();
+            for ({{ s.listener }} listener : listeners) {
+                listener.{{ (s.property(a.state_target)).listener_method }}({{ a.state_target }});
+            }
+{% elif a.state_target and enum_toggles.get(a.state_target) %}
+            {{ a.state_target }} = MockSupport.toggle({{ a.state_target }}, {{ enum_toggles[a.state_target] }}.values());
+            for ({{ s.listener }} listener : listeners) {
+                listener.{{ (s.property(a.state_target)).listener_method }}({{ a.state_target }});
+            }
+{% elif a.state_target and bool_toggles.get(a.state_target) %}
+            {{ a.state_target }} = !{{ a.state_target }};
+            for ({{ s.listener }} listener : listeners) {
+                listener.{{ (s.property(a.state_target)).listener_method }}({{ a.state_target }});
+            }
+{% endif %}
+            return {{ answers[a.method] }};
+        });
+    }
+{% endfor %}
+{% if s.load %}
+
+    @Override
+    public CompletionStage<{{ s.load.name }}> load() {
+        return MockSupport.respond({{ s.name|jstr }}, "load", () -> {{ load_answer }});
+    }
+{% endif %}
+{% if s.listener %}
+
+    @Override
+    public synchronized Subscription subscribe({{ s.listener }} listener) {
+        listeners.add(listener);
+        MockSupport.later(() -> {
+{% for st in states if st.emit_initial %}
+            listener.{{ st.prop.listener_method }}({{ st.prop.name }});
+{% endfor %}
+        }, 0L);
+{% if any_walk %}
+        if (ticker == null) {
+            ticker = MockSupport.every(this::tick, 1000L / {{ tick_rate }});
+        }
+{% endif %}
+        return () -> unsubscribe(listener);
+    }
+
+    private synchronized void unsubscribe({{ s.listener }} listener) {
+        listeners.remove(listener);
+        if (listeners.isEmpty() && ticker != null) {
+            ticker.cancel(false);
+            ticker = null;
+        }
+    }
+{% if any_walk %}
+
+    /** Pushes stream values faster than the screen refreshes, to exercise rate limiting. */
+    private void tick() {
+{% for st in states if st.walk %}
+        {{ st.prop.name }} = {{ st.walk }};
+{% endfor %}
+        for ({{ s.listener }} listener : listeners) {
+{% for st in states if st.walk %}
+            listener.{{ st.prop.listener_method }}({{ st.prop.name }});
+{% endfor %}
+        }
+    }
+{% endif %}
+{% endif %}
+}

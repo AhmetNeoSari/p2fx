@@ -1,0 +1,34 @@
+// {{ note }}
+package {{ p.contract }};
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.ServiceLoader;
+
+/** Finds the backend selected with {@code -Dapp.backend=<id>} (default "mock"). */
+public final class Backends {
+    public static final String PROPERTY = "app.backend";
+    public static final String DEFAULT = "mock";
+
+    private Backends() {
+    }
+
+    public static Backend fromSystemProperty() {
+        return select(System.getProperty(PROPERTY, DEFAULT));
+    }
+
+    public static Backend select(String id) {
+        List<String> available = new ArrayList<>();
+        for (Backend backend : ServiceLoader.load(Backend.class)) {
+            if (backend.id().equals(id)) {
+                return backend;
+            }
+            available.add(backend.id());
+        }
+        Collections.sort(available);
+        throw new IllegalStateException("Backend '" + id + "' not found. Available: "
+                + (available.isEmpty() ? "none" : String.join(", ", available))
+                + ". Choose one with -D" + PROPERTY + "=<id>.");
+    }
+}

@@ -1,0 +1,14 @@
+// {{ note }}
+package {{ s.contract_package }};
+
+/** Live values the backend pushes to screen {{ s.name }}. Any thread may call these. */
+public interface {{ s.listener }} {
+{% for p in s.state_properties %}
+{% if not loop.first %}
+
+{% endif %}
+    /** {{ "stream: only the latest value counts, the screen refreshes at most " ~ p.max_rate ~ " times a second" if p.stream else "event: every value is shown in order" }}. */
+    default void {{ p.listener_method }}({{ p.value_type.text }} value) {
+    }
+{% endfor %}
+}

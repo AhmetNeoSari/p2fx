@@ -1,0 +1,29 @@
+// {{ note }}
+package {{ p.frontend }};
+
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+final class SystemScheduler implements Scheduler {
+    static final SystemScheduler INSTANCE = new SystemScheduler();
+
+    private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(task -> {
+        Thread thread = new Thread(task, "p2fx-scheduler");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    private SystemScheduler() {
+    }
+
+    @Override
+    public long nanoTime() {
+        return System.nanoTime();
+    }
+
+    @Override
+    public void schedule(Runnable task, long delayNanos) {
+        timer.schedule(task, delayNanos, TimeUnit.NANOSECONDS);
+    }
+}

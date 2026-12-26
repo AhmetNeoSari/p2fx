@@ -1,0 +1,150 @@
+// {{ note }}
+package {{ p.frontend }};
+
+import java.text.MessageFormat;
+import java.util.Locale;
+import java.util.MissingResourceException;
+import java.util.Objects;
+import java.util.ResourceBundle;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import javafx.beans.property.BooleanProperty;
+import javafx.beans.property.ReadOnlyStringProperty;
+import javafx.beans.property.ReadOnlyStringWrapper;
+import {{ p.contract }}.NotImplementedException;
+
+/**
+ * Base of every generated ViewModel. It only uses javafx.beans, never javafx.scene, so a
+ * ViewModel can be tested without starting JavaFX: pass {@code Runnable::run} as {@code ui}.
+ */
+public abstract class ScreenViewModel {
+    private static final String MESSAGES = "{{ p.frontend }}.messages";
+
+    protected final Navigator navigator;
+    protected final Executor ui;
+    protected final Scheduler scheduler;
+    private final ReadOnlyStringWrapper errorMessage = new ReadOnlyStringWrapper(this, "errorMessage", "");
+    private boolean active;
+    private int epoch;
+
+    protected ScreenViewModel(Navigator navigator, Executor ui, Scheduler scheduler) {
+        this.navigator = Objects.requireNonNull(navigator, "navigator");
+        this.ui = Objects.requireNonNull(ui, "ui");
+        this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
+    }
+
+    public final ReadOnlyStringProperty errorMessageProperty() {
+        return errorMessage.getReadOnlyProperty();
+    }
+
+    protected final void setErrorMessage(String message) {
+        errorMessage.set(message == null ? "" : message);
+    }
+
+    /** True while the screen is shown. */
+    public final boolean isActive() {
+        return active;
+    }
+
+    /** Called by the navigator when the screen is shown. */
+    public final void activate() {
+        if (active) {
+            return;
+        }
+        active = true;
+        epoch++;
+        startFeeds();
+        onActivated();
+    }
+
+    /** Called by the navigator when the screen is left. */
+    public final void deactivate() {
+        if (!active) {
+            return;
+        }
+        active = false;
+        epoch++;
+        stopFeeds();
+        onDeactivated();
+    }
+
+    protected void onActivated() {
+    }
+
+    protected void onDeactivated() {
+    }
+
+    /** Generated subclasses subscribe to live values and load data here. */
+    protected void startFeeds() {
+    }
+
+    protected void stopFeeds() {
+    }
+
+    /**
+     * Runs a backend call without blocking the UI thread. The answer is handed to
+     * {@code success} or {@code failure} on the UI thread; a synchronous exception goes to
+     * {@code failure} too. An answer that arrives after the screen was left is dropped.
+     */
+    protected final <T> void call(Supplier<? extends CompletionStage<T>> request, BooleanProperty running,
+            Consumer<? super T> success, Consumer<Throwable> failure) {
+        running.set(true);
+        setErrorMessage("");
+        final int started = epoch;
+        CompletionStage<T> stage;
+        try {
+            stage = request.get();
+            if (stage == null) {
+                throw new IllegalStateException("The backend returned null instead of a CompletionStage");
+            }
+        } catch (RuntimeException e) {
+            running.set(false);
+            failure.accept(e);
+            return;
+        }
+        stage.whenComplete((result, error) -> ui.execute(() -> {
+            running.set(false);
+            if (!active || started != epoch) {
+                return;
+            }
+            if (error == null) {
+                success.accept(result);
+            } else {
+                failure.accept(unwrap(error));
+            }
+        }));
+    }
+
+    /** A message for the user; "not implemented" errors get a readable text. */
+    protected String describe(Throwable error) {
+        Throwable cause = unwrap(error);
+        if (cause instanceof NotImplementedException) {
+            return text("error.notImplemented", ((NotImplementedException) cause).operation());
+        }
+        String message = cause.getMessage();
+        return message == null || message.isEmpty() ? cause.getClass().getSimpleName() : message;
+    }
+
+    protected static Throwable unwrap(Throwable error) {
+        Throwable cause = error;
+        while ((cause instanceof CompletionException || cause instanceof ExecutionException)
+                && cause.getCause() != null) {
+            cause = cause.getCause();
+        }
+        return cause;
+    }
+
+    /** A text from messages.properties; the key itself if it is missing. */
+    protected static String text(String key, Object... arguments) {
+        try {
+            String pattern = ResourceBundle.getBundle(MESSAGES).getString(key);
+            return arguments.length == 0 ? pattern : new MessageFormat(pattern, Locale.ROOT).format(arguments);
+        } catch (MissingResourceException e) {
+            return key;
+        }
+    }
+}

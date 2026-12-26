@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- {{ note }}
+     Versions come from p2fx.yaml (project.*) and penpot2fx. Add your own dependencies to the
+     module poms (contract/, frontend/, ...): those files are yours and are never rewritten. -->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>{{ project.group_id }}</groupId>
+    <artifactId>{{ project.artifact_id }}</artifactId>
+    <version>{{ version }}</version>
+    <packaging>pom</packaging>
+    <name>{{ project.name|xml }}</name>
+
+    <modules>
+        <module>contract</module>
+        <module>frontend</module>
+        <module>mock-backend</module>
+        <module>backend</module>
+        <module>app</module>
+    </modules>
+
+    <properties>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+        <maven.compiler.release>{{ java_release }}</maven.compiler.release>
+        <javafx.version>{{ project.javafx_version }}</javafx.version>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+{% for module in ["contract", "frontend", "mock-backend", "backend"] %}
+            <dependency>
+                <groupId>{{ project.group_id }}</groupId>
+                <artifactId>{{ project.artifact_id }}-{{ module }}</artifactId>
+                <version>{{ version }}</version>
+            </dependency>
+{% endfor %}
+{% for fx in ["javafx-base", "javafx-graphics", "javafx-controls", "javafx-fxml"] %}
+            <dependency>
+                <groupId>org.openjfx</groupId>
+                <artifactId>{{ fx }}</artifactId>
+                <version>${javafx.version}</version>
+            </dependency>
+{% endfor %}
+        </dependencies>
+    </dependencyManagement>
+
+    <build>
+        <pluginManagement>
+            <!-- Pinned so every Maven from 3.5.4 on builds the same way. -->
+            <plugins>
+{% for artifact, (group, plugin_version) in plugins %}
+                <plugin>
+                    <groupId>{{ group }}</groupId>
+                    <artifactId>{{ artifact }}</artifactId>
+                    <version>{{ plugin_version }}</version>
+                </plugin>
+{% endfor %}
+            </plugins>
+        </pluginManagement>
+        <plugins>
+            <!-- Generated code lives next to yours: src/main/generated, src/main/generated-resources. -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>build-helper-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>p2fx-generated-sources</id>
+                        <phase>generate-sources</phase>
+                        <goals>
+                            <goal>add-source</goal>
+                        </goals>
+                        <configuration>
+                            <sources>
+                                <source>${project.basedir}/src/main/generated</source>
+                            </sources>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>p2fx-generated-resources</id>
+                        <phase>generate-resources</phase>
+                        <goals>
+                            <goal>add-resource</goal>
+                        </goals>
+                        <configuration>
+                            <resources>
+                                <resource>
+                                    <directory>${project.basedir}/src/main/generated-resources</directory>
+                                </resource>
+                            </resources>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>

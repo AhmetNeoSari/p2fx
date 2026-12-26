@@ -1,0 +1,167 @@
+// {{ note }}
+package {{ s.frontend_package }};
+
+{% for imp in imports %}
+import {{ imp }};
+{% endfor %}
+
+/**
+ * Generated state and actions of screen {{ s.name }} ({{ s.screen.page }} / {{ s.screen.board }}).
+ * Do not edit: override the hooks in {@link {{ s.view_model }}}.
+ */
+public abstract class {{ s.name }}ViewModelBase extends ScreenViewModel {
+    protected final {{ s.api }} api;
+{% for prop in s.properties %}
+    private final {{ prop|field_type }} {{ prop.name }} = {{ prop|initializer }};
+{% endfor %}
+{% for a in s.actions if a.calls_backend %}
+    private final ReadOnlyBooleanWrapper {{ a.running }} = new ReadOnlyBooleanWrapper(this, "{{ a.running }}", false);
+{% endfor %}
+{% if s.load %}
+    private final ReadOnlyBooleanWrapper loadRunning = new ReadOnlyBooleanWrapper(this, "loadRunning", false);
+{% endif %}
+{% for prop in s.stream_properties %}
+    private final Coalescer<{{ prop.value_type.boxed }}> {{ prop.feed }};
+{% endfor %}
+{% if s.listener %}
+    private final {{ s.listener }} listener = new {{ s.listener }}() {
+{% for prop in s.state_properties %}
+        @Override
+        public void {{ prop.listener_method }}({{ prop.value_type.text }} value) {
+{% if prop.stream %}
+            {{ prop.feed }}.offer(value);
+{% else %}
+            ui.execute(() -> {{ prop.name }}.set(value));
+{% endif %}
+        }
+{% if not loop.last %}
+
+{% endif %}
+{% endfor %}
+    };
+    private Subscription subscription = Subscription.none();
+{% endif %}
+
+    protected {{ s.name }}ViewModelBase({{ s.api }} api, Navigator navigator, Executor ui) {
+        this(api, navigator, ui, Scheduler.system());
+    }
+
+    protected {{ s.name }}ViewModelBase({{ s.api }} api, Navigator navigator, Executor ui, Scheduler scheduler) {
+        super(navigator, ui, scheduler);
+        this.api = Objects.requireNonNull(api, "api");
+{% for prop in s.stream_properties %}
+        this.{{ prop.feed }} = new Coalescer<>(ui, scheduler, {{ prop.max_rate }}, {{ prop.name }}::set);
+{% endfor %}
+    }
+{% for prop in s.properties %}
+
+{% if prop.collection %}
+    public final {{ prop.declared }} {{ prop|list_getter }}() {
+        return {{ prop.name }};
+    }
+{% elif prop.readonly %}
+    public final {{ prop.declared }} {{ prop.accessor }}() {
+        return {{ prop.name }}.getReadOnlyProperty();
+    }
+{% else %}
+    public final {{ prop.declared }} {{ prop.accessor }}() {
+        return {{ prop.name }};
+    }
+{% endif %}
+{% endfor %}
+{% for a in s.actions %}
+
+{% if a.calls_backend %}
+    public final void {{ a.method }}({{ a.params_decl }}) {
+        if ({{ a.running }}.get() || !{{ a.can_hook }}({{ a.params_call }})) {
+            return;
+        }
+        call(() -> api.{{ a.method }}(new {{ a.request.name }}({% for arg in a.args %}{{ arg.expression }}{{ ", " if not loop.last }}{% endfor %})), {{ a.running }},
+                {{ "this::" ~ a.success_hook if a.response else "response -> " ~ a.success_hook ~ "()" }}, this::{{ a.failure_hook }});
+    }
+
+    public final ReadOnlyBooleanProperty {{ a.running }}Property() {
+        return {{ a.running }}.getReadOnlyProperty();
+    }
+
+    /** Return false to ignore the action, for example while the form is incomplete. */
+    protected boolean {{ a.can_hook }}({{ a.params_decl }}) {
+        return true;
+    }
+
+{% if a.response %}
+    protected void {{ a.success_hook }}({{ a.response.name }} response) {
+{% else %}
+    /** {{ "The new state arrives through the live feed." if a.kind.value == "command" else "Called after the backend answered." }} */
+    protected void {{ a.success_hook }}() {
+{% endif %}
+{% if a.on_success %}
+        {{ a.on_success }}
+{% endif %}
+    }
+
+    protected void {{ a.failure_hook }}(Throwable error) {
+        setErrorMessage(describe(error));
+    }
+{% elif a.kind.value == "local" %}
+    public final void {{ a.method }}() {
+        {{ a.local_hook }}();
+    }
+
+    /** Local action: write its behaviour in {@link {{ s.view_model }}}. */
+    protected void {{ a.local_hook }}() {
+    }
+{% else %}
+    public final void {{ a.method }}() {
+        if (!{{ a.can_hook }}()) {
+            return;
+        }
+        {{ a.navigation }}
+    }
+
+    protected boolean {{ a.can_hook }}() {
+        return true;
+    }
+{% endif %}
+{% endfor %}
+{% if s.listener or s.load %}
+
+    @Override
+    protected void startFeeds() {
+{% if s.listener %}
+        try {
+            Subscription started = api.subscribe(listener);
+            subscription = started == null ? Subscription.none() : started;
+        } catch (RuntimeException e) {
+            setErrorMessage(describe(e));
+        }
+{% endif %}
+{% if s.load %}
+        call(() -> api.load(), loadRunning, this::onLoad, this::onLoadFailure);
+{% endif %}
+    }
+{% if s.listener %}
+
+    @Override
+    protected void stopFeeds() {
+        Subscription running = subscription;
+        subscription = Subscription.none();
+        running.cancel();
+    }
+{% endif %}
+{% endif %}
+{% if s.load %}
+
+    public final ReadOnlyBooleanProperty loadRunningProperty() {
+        return loadRunning.getReadOnlyProperty();
+    }
+
+    /** Called with the data loaded when the screen is shown. */
+    protected void onLoad({{ s.load.name }} data) {
+    }
+
+    protected void onLoadFailure(Throwable error) {
+        setErrorMessage(describe(error));
+    }
+{% endif %}
+}

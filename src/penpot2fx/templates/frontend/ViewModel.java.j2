@@ -1,0 +1,16 @@
+// {{ note }}
+package {{ s.frontend_package }};
+
+import java.util.concurrent.Executor;
+import {{ s.contract_package }}.{{ s.api }};
+import {{ p.frontend }}.Navigator;
+
+/**
+ * Your ViewModel of screen {{ s.name }}. Override the hooks of {@link {{ s.name }}ViewModelBase}
+ * here{% if hooks %}, for example {{ hooks }}{% endif %}.
+ */
+public class {{ s.view_model }} extends {{ s.name }}ViewModelBase {
+    public {{ s.view_model }}({{ s.api }} api, Navigator navigator, Executor ui) {
+        super(api, navigator, ui);
+    }
+}

@@ -1,0 +1,12 @@
+// {{ note }}
+package {{ p.contract }};
+
+/** A running live-value feed; cancel it to stop receiving values. */
+@FunctionalInterface
+public interface Subscription {
+    void cancel();
+
+    static Subscription none() {
+        return () -> { };
+    }
+}

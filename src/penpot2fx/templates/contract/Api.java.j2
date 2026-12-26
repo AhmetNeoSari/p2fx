@@ -1,0 +1,44 @@
+// {{ note }}
+package {{ s.contract_package }};
+
+{% for imp in imports %}
+import {{ imp }};
+{% endfor %}
+
+/**
+ * Backend operations of screen {{ s.name }}.
+ *
+ * <p>Every operation has a default body that fails with "not implemented", so an existing
+ * implementation keeps compiling when the design gains a button.
+ */
+public interface {{ s.api }} {
+{% for a in actions %}
+{% if not loop.first %}
+
+{% endif %}
+    default CompletionStage<{{ a.response.name if a.response else "Void" }}> {{ a.method }}({{ a.request.name }} request) {
+        return NotImplemented.stage("{{ s.api }}.{{ a.method }}");
+    }
+{% endfor %}
+{% if s.load %}
+{% if actions %}
+
+{% endif %}
+    /** Called when the screen is shown. */
+    default CompletionStage<{{ s.load.name }}> load() {
+        return NotImplemented.stage("{{ s.api }}.load");
+    }
+{% endif %}
+{% if s.listener %}
+{% if actions or s.load %}
+
+{% endif %}
+    /**
+     * Starts pushing live values to {@code listener}; it may be called from any thread.
+     * The screen cancels the subscription when it is left.
+     */
+    default Subscription subscribe({{ s.listener }} listener) {
+        return Subscription.none();
+    }
+{% endif %}
+}

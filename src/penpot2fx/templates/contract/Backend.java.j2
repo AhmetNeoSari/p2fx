@@ -1,0 +1,21 @@
+// {{ note }}
+package {{ p.contract }};
+
+{% for s in p.screens %}
+import {{ s.contract_package }}.{{ s.api }};
+{% endfor %}
+
+/**
+ * Entry point of a backend; implementations are found with {@link java.util.ServiceLoader}.
+ * Select one at start-up with {@code -Dapp.backend=<id>}.
+ */
+public interface Backend {
+    /** "mock", "real" or your own id. */
+    String id();
+{% for s in p.screens %}
+
+    default {{ s.api }} {{ s.backend_method }}() {
+        return new {{ s.api }}() { };
+    }
+{% endfor %}
+}

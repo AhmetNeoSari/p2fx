@@ -1,0 +1,24 @@
+// {{ note }}
+package {{ p.app }};
+
+import javafx.application.Application;
+
+/** Main class; it does not extend Application so the app starts from the classpath. */
+public final class Launcher {
+    private Launcher() {
+    }
+
+    public static void main(String[] args) {
+        try {
+            Application.launch(MainApp.class, args);
+        } catch (RuntimeException e) {
+            Throwable cause = e;
+            while (cause.getCause() != null) {
+                cause = cause.getCause();
+            }
+            System.err.println("The application could not start: " + cause.getMessage());
+            e.printStackTrace();
+            System.exit(1);
+        }
+    }
+}

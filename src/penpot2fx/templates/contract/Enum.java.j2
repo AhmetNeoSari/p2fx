@@ -1,0 +1,9 @@
+// {{ note }}
+package {{ enum.package }};
+
+/** Values of state '{{ field }}' on screen {{ screen }}; shown as CSS pseudo-classes. */
+public enum {{ enum.name }} {
+{% for v in enum.values %}
+    {{ v }}{{ "," if not loop.last else "" }}
+{% endfor %}
+}

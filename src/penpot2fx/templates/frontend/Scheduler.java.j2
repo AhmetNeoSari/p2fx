@@ -1,0 +1,13 @@
+// {{ note }}
+package {{ p.frontend }};
+
+/** Time source and timer for rate limiting; tests pass a fake one. */
+public interface Scheduler {
+    long nanoTime();
+
+    void schedule(Runnable task, long delayNanos);
+
+    static Scheduler system() {
+        return SystemScheduler.INSTANCE;
+    }
+}

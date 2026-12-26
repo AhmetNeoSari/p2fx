@@ -1,0 +1,130 @@
+"""`p2fx-report.md`: what was generated, what the backend must do, what was not converted."""
+
+from __future__ import annotations
+
+from penpot2fx.diagnostics import Diagnostic, Severity
+from penpot2fx.generators.files import GENERATED_NOTE
+from penpot2fx.generators.fxml import Note, group_notes
+from penpot2fx.generators.javamodel import JProject
+
+_KIND = {"backend": "backend", "command": "komut", "navigation": "gezinme", "local": "yerel"}
+
+
+def _grouped(items: list[Diagnostic], shown: int = 3) -> list[str]:
+    """One line per diagnostic code; repeated findings list only their first places."""
+    groups: dict[tuple[str, str], list[Diagnostic]] = {}
+    for d in items:
+        groups.setdefault((d.severity.value, d.code), []).append(d)
+    lines = []
+    for group in groups.values():
+        if len(group) == 1:
+            lines.append(f"- {group[0].render()}")
+            continue
+        first = group[0]
+        places = "; ".join(d.location for d in group[:shown] if d.location)
+        more = f" ve {len(group) - shown} yer daha" if len(group) > shown else ""
+        hint = f" → {first.hint}" if first.hint else ""
+        lines.append(
+            f"- {first.severity.value} ({first.code}, {len(group)} kez): {first.message}{hint}. "
+            f"Yerler: {places}{more}"
+        )
+    return lines
+
+
+def render_report(
+    project: JProject, diagnostics: list[Diagnostic], notes: list[Note], file_name: str
+) -> str:
+    design = project.design
+    a = design.project.artifact_id
+    lines = [
+        f"<!-- {GENERATED_NOTE} -->",
+        "# penpot2fx raporu",
+        "",
+        f"Tasarım: **{file_name}** · Başlangıç ekranı: **{design.project.start_screen}** · "
+        f"Paket: `{project.package}` · JavaFX {design.project.javafx_version}",
+        "",
+        "Bu dosya her üretimde yeniden yazılır.",
+        "",
+        "## Çalıştırma",
+        "",
+        "```bash",
+        "mvn -q package                                   # JDK 11 ile",
+        f"java -jar app/target/{a}.jar                     # sahte backend (varsayılan)",
+        f"java -Dapp.mock.fail=<eylem> -jar app/target/{a}.jar   # eylemin hata vermesi",
+        f"java -Dapp.mock.delay=1500 -jar app/target/{a}.jar     # yavaş backend",
+        f"java -Dapp.backend=real -jar app/target/{a}.jar        # gerçek backend",
+        "```",
+        "",
+        "## Ekranlar",
+        "",
+        "| Ekran | Tür | Penpot | Alanlar | Eylemler |",
+        "|---|---|---|---|---|",
+    ]
+    for s in project.screens:
+        fields = ", ".join(f"`{p.name}`" for p in s.properties) or "-"
+        actions = ", ".join(f"`{x.method}` ({_KIND[x.kind.value]})" for x in s.actions) or "-"
+        kind = "dialog" if s.screen.dialog else "ekran"
+        lines.append(
+            f"| {s.name} | {kind} | {s.screen.page} / {s.screen.board} | {fields} | {actions} |"
+        )
+    lines += ["", "## Backend sözleşmesi (`contract` modülü)", ""]
+    lines.append(
+        'Her metodun varsayılan gövdesi "henüz uygulanmadı" hatası döner. Gerçek uygulamayı '
+        "`backend/src/main/java/.../RealBackend.java` içinden verin."
+    )
+    for s in project.screens:
+        lines += ["", f"### `{s.api}`", ""]
+        calls = [x for x in s.actions if x.calls_backend]
+        for x in calls:
+            result = x.response.name if x.response else "Void"
+            request = (
+                ", ".join(f"`{f.name}: {f.type.text}`" for f in x.request.fields)
+                if x.request
+                else ""
+            )
+            response = (
+                ", ".join(f"`{f.name}: {f.type.text}`" for f in x.response.fields)
+                if x.response
+                else ""
+            )
+            lines.append(
+                f"- `CompletionStage<{result}> {x.method}({x.request.name if x.request else ''})`"
+                f" ({_KIND[x.kind.value]}). İstek: {request or 'boş'}. Cevap: {response or 'boş'}."
+            )
+        if s.load:
+            lines.append(f"- `CompletionStage<{s.load.name}> load()`: ekran açılınca.")
+        if s.listener:
+            lines.append(f"- `Subscription subscribe({s.listener})`: canlı değerler:")
+            for p in s.state_properties:
+                mode = f"stream, en fazla {p.max_rate} Hz" if p.stream else "event"
+                lines.append(f"  - `{p.listener_method}({p.value_type.text})` ({mode})")
+        if not calls and not s.load and not s.listener:
+            lines.append("- Backend metodu yok.")
+    lines += ["", "## Dönüştürülemeyenler ve yaklaşık çevrilenler", ""]
+    grouped = group_notes(notes)
+    problems = [d for d in diagnostics if d.severity is not Severity.INFO]
+    if not grouped and not problems:
+        lines.append("Yok.")
+    for (category, stage), paths in grouped.items():
+        shown = "; ".join(paths[:5]) + (f" ve {len(paths) - 5} yer daha" if len(paths) > 5 else "")
+        lines.append(f"- {category} (Stage {stage}'te ele alınacak): {len(paths)} yer: {shown}")
+    lines += _grouped(problems)
+    infos = [d for d in diagnostics if d.severity is Severity.INFO]
+    if infos:
+        lines += ["", "## Öneriler", ""]
+        lines += _grouped(infos)
+    lines += [
+        "",
+        "## Sıradaki işler",
+        "",
+        "- Davranışı elle yazılan sınıflara ekleyin: `*ViewModel.java` "
+        "(kancalar: `canX`, `onXSuccess`, "
+        "`onXFailure`), `*View.java` (`onViewReady`). Bu dosyalara yeniden üretimde dokunulmaz.",
+        "- Tasarımın ifade edemediklerini `p2fx.yaml` içine yazın "
+        "(istek/cevap alanları, `onSuccess`, `state`).",
+        "- Stil düzeltmeleri için `frontend/src/main/resources/overrides.css` en son yüklenir.",
+        "- `src/main/generated` ve `generated-resources` altındaki dosyaları elle değiştirmeyin; "
+        "değişiklik bir sonraki üretimde durdurulur (`--force` ile ezilir).",
+        "",
+    ]
+    return "\n".join(lines)

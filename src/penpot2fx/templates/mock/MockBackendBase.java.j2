@@ -1,0 +1,29 @@
+// {{ note }}
+package {{ p.mock }};
+
+import {{ p.contract }}.Backend;
+{% for s in p.screens %}
+import {{ s.contract_package }}.{{ s.api }};
+{% endfor %}
+
+/** Generated mock answers; override single APIs in {@link MockBackend}. */
+public abstract class MockBackendBase implements Backend {
+{% for s in p.screens %}
+    private {{ s.api }} {{ s.backend_method }};
+{% endfor %}
+
+    @Override
+    public String id() {
+        return "mock";
+    }
+{% for s in p.screens %}
+
+    @Override
+    public synchronized {{ s.api }} {{ s.backend_method }}() {
+        if ({{ s.backend_method }} == null) {
+            {{ s.backend_method }} = new Mock{{ s.api }}();
+        }
+        return {{ s.backend_method }};
+    }
+{% endfor %}
+}

@@ -1,0 +1,71 @@
+// {{ note }}
+package {{ p.frontend }};
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.URL;
+import java.util.Objects;
+import java.util.ResourceBundle;
+import java.util.concurrent.Executor;
+import javafx.fxml.FXMLLoader;
+import javafx.scene.Parent;
+import javafx.util.Callback;
+import {{ p.contract }}.Backend;
+{% for s in p.screens %}
+import {{ s.frontend_package }}.{{ s.view }};
+import {{ s.frontend_package }}.{{ s.view_model }};
+{% endfor %}
+
+/** Builds each screen: ViewModel, FXML, controller (constructor injection) and styles. */
+public final class ViewFactory {
+    private final Backend backend;
+    private final Navigator navigator;
+    private final Executor ui;
+
+    public ViewFactory(Backend backend, Navigator navigator, Executor ui) {
+        this.backend = Objects.requireNonNull(backend, "backend");
+        this.navigator = Objects.requireNonNull(navigator, "navigator");
+        this.ui = Objects.requireNonNull(ui, "ui");
+    }
+
+    public LoadedView create(Screen screen) {
+        switch (screen) {
+{% for s in p.screens %}
+            case {{ s.constant }}: {
+                {{ s.view_model }} viewModel = new {{ s.view_model }}(backend.{{ s.backend_method }}(), navigator, ui);
+                return load(screen, "{{ s.segment }}/{{ s.fxml }}", "{{ s.segment }}/{{ s.css_name }}.css", viewModel,
+                        type -> new {{ s.view }}(viewModel));
+            }
+{% endfor %}
+            default:
+                throw new IllegalArgumentException("Unknown screen: " + screen);
+        }
+    }
+
+    private LoadedView load(Screen screen, String fxml, String css, ScreenViewModel viewModel,
+            Callback<Class<?>, Object> controllers) {
+        FXMLLoader loader = new FXMLLoader(resource(fxml), ResourceBundle.getBundle("{{ p.frontend }}.messages"));
+        loader.setControllerFactory(controllers);
+        Parent root;
+        try {
+            root = loader.load();
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot load " + fxml, e);
+        }
+        root.getStylesheets().add(resource("tokens.css").toExternalForm());
+        root.getStylesheets().add(resource(css).toExternalForm());
+        URL overrides = ViewFactory.class.getResource("/overrides.css");
+        if (overrides != null) {
+            root.getStylesheets().add(overrides.toExternalForm());
+        }
+        return new LoadedView(screen, root, viewModel);
+    }
+
+    private static URL resource(String name) {
+        URL url = ViewFactory.class.getResource(name);
+        if (url == null) {
+            throw new IllegalStateException("Missing resource next to ViewFactory: " + name);
+        }
+        return url;
+    }
+}

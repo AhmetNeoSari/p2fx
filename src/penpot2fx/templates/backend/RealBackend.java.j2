@@ -1,0 +1,24 @@
+// {{ note }}
+package {{ p.backend }};
+
+import {{ p.contract }}.Backend;
+
+/**
+ * Your backend (-Dapp.backend=real). Every API answers "not implemented" until you return
+ * your own implementation, for example:
+ *
+ * <pre>
+ * &#64;Override
+ * public {{ example.api }} {{ example.backend_method }}() {
+ *     return new {{ example.name }}Service();
+ * }
+ * </pre>
+ *
+ * This module cannot use JavaFX: it only knows the contract.
+ */
+public class RealBackend implements Backend {
+    @Override
+    public String id() {
+        return "real";
+    }
+}

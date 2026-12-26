@@ -1,0 +1,54 @@
+// {{ note }}
+package {{ p.frontend }};
+
+import java.util.Objects;
+import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+
+/**
+ * Hands the latest of a fast stream of values to the UI thread at most {@code maxRate}
+ * times a second (ADR-005). Values in between are dropped: the latest one wins. Any thread
+ * may call {@link #offer}; at most one hand-over is pending at a time.
+ */
+public final class Coalescer<T> {
+    private final Executor ui;
+    private final Scheduler scheduler;
+    private final long periodNanos;
+    private final Consumer<? super T> sink;
+    private final AtomicReference<T> latest = new AtomicReference<>();
+    private final AtomicBoolean pending = new AtomicBoolean();
+    private volatile long lastDelivery;
+    private volatile boolean delivered;
+
+    public Coalescer(Executor ui, Scheduler scheduler, int maxRate, Consumer<? super T> sink) {
+        if (maxRate <= 0) {
+            throw new IllegalArgumentException("maxRate must be positive: " + maxRate);
+        }
+        this.ui = Objects.requireNonNull(ui, "ui");
+        this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
+        this.periodNanos = 1_000_000_000L / maxRate;
+        this.sink = Objects.requireNonNull(sink, "sink");
+    }
+
+    public void offer(T value) {
+        latest.set(value);
+        if (!pending.compareAndSet(false, true)) {
+            return;
+        }
+        long wait = delivered ? lastDelivery + periodNanos - scheduler.nanoTime() : 0L;
+        if (wait <= 0L) {
+            ui.execute(this::deliver);
+        } else {
+            scheduler.schedule(() -> ui.execute(this::deliver), wait);
+        }
+    }
+
+    private void deliver() {
+        pending.set(false);
+        lastDelivery = scheduler.nanoTime();
+        delivered = true;
+        sink.accept(latest.get());
+    }
+}

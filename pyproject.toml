@@ -26,11 +26,17 @@ version = { attr = "penpot2fx.__version__" }
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+penpot2fx = ["templates/**/*.j2"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers --strict-config"
 filterwarnings = ["error"]
-markers = ["slow: reads the large public samples (deselect with -m 'not slow')"]
+markers = [
+    "slow: reads the large public samples (deselect with -m 'not slow')",
+    "java: builds generated projects with Maven and JDK 11 (skipped when missing)",
+]
 
 [tool.ruff]
 target-version = "py312"

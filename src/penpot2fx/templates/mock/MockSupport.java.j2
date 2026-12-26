@@ -1,0 +1,84 @@
+// {{ note }}
+package {{ p.mock }};
+
+import java.util.Random;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
+
+/**
+ * Timing and failure switches of the mock backend:
+ * {@code -Dapp.mock.delay=400} (milliseconds) and
+ * {@code -Dapp.mock.fail=login,ControlPanel.apply} (action names, or * for all).
+ */
+public final class MockSupport {
+    public static final String DELAY = "app.mock.delay";
+    public static final String FAIL = "app.mock.fail";
+
+    private static final ScheduledExecutorService TIMER = Executors.newSingleThreadScheduledExecutor(task -> {
+        Thread thread = new Thread(task, "p2fx-mock");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    private MockSupport() {
+    }
+
+    public static long delayMillis() {
+        return Math.max(0L, Long.getLong(DELAY, 400L));
+    }
+
+    public static boolean shouldFail(String screen, String action) {
+        for (String item : System.getProperty(FAIL, "").split(",")) {
+            String name = item.trim();
+            if (name.equals("*") || name.equals(action) || name.equals(screen + "." + action)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Answers after the mock delay, or fails when the action is listed in app.mock.fail. */
+    public static <T> CompletionStage<T> respond(String screen, String action, Supplier<T> answer) {
+        CompletableFuture<T> future = new CompletableFuture<>();
+        TIMER.schedule(() -> {
+            if (shouldFail(screen, action)) {
+                future.completeExceptionally(new IllegalStateException(
+                        "Mock failure: " + screen + "." + action + " (-D" + FAIL + ")"));
+                return;
+            }
+            try {
+                future.complete(answer.get());
+            } catch (RuntimeException e) {
+                future.completeExceptionally(e);
+            }
+        }, delayMillis(), TimeUnit.MILLISECONDS);
+        return future;
+    }
+
+    public static void later(Runnable task, long delayMillis) {
+        TIMER.schedule(task, delayMillis, TimeUnit.MILLISECONDS);
+    }
+
+    public static ScheduledFuture<?> every(Runnable task, long periodMillis) {
+        return TIMER.scheduleAtFixedRate(task, periodMillis, periodMillis, TimeUnit.MILLISECONDS);
+    }
+
+    /** One step of a bounded random walk between 0 and 100. */
+    public static double walk(Random random, double value) {
+        double next = value + random.nextGaussian();
+        return Math.round(Math.max(0.0, Math.min(100.0, next)) * 100.0) / 100.0;
+    }
+
+    /** The next value of a cycle, used when a status is pressed. */
+    public static <E extends Enum<E>> E toggle(E current, E[] values) {
+        if (values.length < 2) {
+            return current;
+        }
+        return current == values[0] ? values[1] : values[0];
+    }
+}

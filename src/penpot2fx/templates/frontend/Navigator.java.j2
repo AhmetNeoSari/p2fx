@@ -1,0 +1,18 @@
+// {{ note }}
+package {{ p.frontend }};
+
+/** Screen changes requested by ViewModels; they never see a Stage or a Scene. */
+public interface Navigator {
+    /** Shows {@code screen}; a dialog screen opens as a dialog. */
+    void goTo(Screen screen);
+
+    /** Returns to the previous screen, if there is one. */
+    void back();
+
+    void openDialog(Screen screen);
+
+    /** Closes the top-most dialog, if one is open. */
+    void closeDialog();
+
+    void openUrl(String url);
+}

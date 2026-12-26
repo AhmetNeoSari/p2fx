@@ -1,0 +1,29 @@
+// {{ note }}
+package {{ p.frontend }};
+
+import javafx.scene.Parent;
+
+/** A loaded screen: its root node and ViewModel. */
+public final class LoadedView {
+    private final Screen screen;
+    private final Parent root;
+    private final ScreenViewModel viewModel;
+
+    public LoadedView(Screen screen, Parent root, ScreenViewModel viewModel) {
+        this.screen = screen;
+        this.root = root;
+        this.viewModel = viewModel;
+    }
+
+    public Screen screen() {
+        return screen;
+    }
+
+    public Parent root() {
+        return root;
+    }
+
+    public ScreenViewModel viewModel() {
+        return viewModel;
+    }
+}

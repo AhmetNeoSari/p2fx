@@ -1,0 +1,68 @@
+// {{ note }}
+package {{ p.frontend }};
+
+import java.net.URI;
+import java.util.Locale;
+import javafx.beans.binding.Bindings;
+import javafx.beans.binding.ObjectBinding;
+import javafx.beans.value.ChangeListener;
+import javafx.beans.value.ObservableValue;
+import javafx.css.PseudoClass;
+import javafx.scene.Node;
+import javafx.scene.control.Toggle;
+import javafx.scene.control.ToggleGroup;
+import javafx.scene.image.Image;
+
+/** Small helpers used by the generated views. */
+public final class ViewSupport {
+    private ViewSupport() {
+    }
+
+    /**
+     * Shows a state value as a CSS pseudo-class: enum ON -> :on, FAULT_LOW -> :fault-low,
+     * boolean true / false -> :on / :off.
+     */
+    public static void bindState(Node node, ObservableValue<?> value) {
+        ChangeListener<Object> listener = (observable, before, now) -> {
+            setState(node, before, false);
+            setState(node, now, true);
+        };
+        value.addListener(listener);
+        setState(node, value.getValue(), true);
+    }
+
+    /** Turns pseudo-class {@code name} on while {@code flag} is true. */
+    public static void bindFlag(Node node, String name, ObservableValue<Boolean> flag) {
+        PseudoClass pseudoClass = PseudoClass.getPseudoClass(name);
+        flag.addListener((observable, before, now) -> node.pseudoClassStateChanged(pseudoClass, Boolean.TRUE.equals(now)));
+        node.pseudoClassStateChanged(pseudoClass, Boolean.TRUE.equals(flag.getValue()));
+    }
+
+    public static String pseudoClassName(Object value) {
+        if (value instanceof Boolean) {
+            return (Boolean) value ? "on" : "off";
+        }
+        return value.toString().toLowerCase(Locale.ROOT).replace('_', '-');
+    }
+
+    public static void selectByUserData(ToggleGroup group, Object data) {
+        for (Toggle toggle : group.getToggles()) {
+            if (toggle.getUserData() != null && toggle.getUserData().equals(data)) {
+                group.selectToggle(toggle);
+                return;
+            }
+        }
+        group.selectToggle(null);
+    }
+
+    public static ObjectBinding<Image> image(ObservableValue<URI> uri) {
+        return Bindings.createObjectBinding(
+                () -> uri.getValue() == null ? null : new Image(uri.getValue().toString(), true), uri);
+    }
+
+    private static void setState(Node node, Object value, boolean active) {
+        if (value != null) {
+            node.pseudoClassStateChanged(PseudoClass.getPseudoClass(pseudoClassName(value)), active);
+        }
+    }
+}

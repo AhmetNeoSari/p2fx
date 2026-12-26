@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- {{ note }}
+     {{ purpose }} -->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>{{ project.group_id }}</groupId>
+        <artifactId>{{ project.artifact_id }}</artifactId>
+        <version>{{ version }}</version>
+    </parent>
+
+    <artifactId>{{ project.artifact_id }}-{{ module }}</artifactId>
+{% if dependencies %}
+
+    <dependencies>
+{% for group, artifact in dependencies %}
+        <dependency>
+            <groupId>{{ group }}</groupId>
+            <artifactId>{{ artifact }}</artifactId>
+        </dependency>
+{% endfor %}
+    </dependencies>
+{% endif %}
+{% if module == "app" %}
+
+    <build>
+        <finalName>{{ project.artifact_id }}</finalName>
+        <plugins>
+            <!-- target/lib holds every dependency; run with: java -jar app/target/{{ project.artifact_id }}.jar -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>copy-libs</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>copy-dependencies</goal>
+                        </goals>
+                        <configuration>
+                            <outputDirectory>${project.build.directory}/lib</outputDirectory>
+                            <includeScope>runtime</includeScope>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <configuration>
+                    <archive>
+                        <manifest>
+                            <mainClass>{{ main_class }}</mainClass>
+                            <addClasspath>true</addClasspath>
+                            <classpathPrefix>lib/</classpathPrefix>
+                            <useUniqueVersions>false</useUniqueVersions>
+                        </manifest>
+                    </archive>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+{% endif %}
+</project>

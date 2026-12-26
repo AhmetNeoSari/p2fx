@@ -1,0 +1,26 @@
+// {{ note }}
+package {{ p.app }};
+
+import javafx.application.Application;
+import javafx.application.Platform;
+import javafx.stage.Stage;
+import {{ p.contract }}.Backend;
+import {{ p.contract }}.Backends;
+import {{ p.frontend }}.FxNavigator;
+import {{ p.frontend }}.Screen;
+import {{ p.frontend }}.ViewFactory;
+
+/** JavaFX application: selects the backend and shows the start screen. */
+public class MainApp extends Application {
+    public static final String TITLE = {{ p.design.project.name|jstr }};
+
+    @Override
+    public void start(Stage stage) {
+        Backend backend = Backends.fromSystemProperty();
+        FxNavigator navigator = new FxNavigator(stage, url -> getHostServices().showDocument(url));
+        navigator.attach(new ViewFactory(backend, navigator, Platform::runLater));
+        stage.setTitle(TITLE);
+        navigator.start(Screen.{{ p.start.constant }});
+        stage.show();
+    }
+}

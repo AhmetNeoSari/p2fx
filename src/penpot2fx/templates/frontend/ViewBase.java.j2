@@ -1,0 +1,40 @@
+// {{ note }}
+package {{ s.frontend_package }};
+
+{% for imp in imports %}
+import {{ imp }};
+{% endfor %}
+
+/** Generated bindings of {{ s.fxml }}. Do not edit: add view code to {@link {{ s.view }}}. */
+public abstract class {{ s.name }}ViewBase {
+    protected final {{ s.view_model }} viewModel;
+{% for c in controls %}
+    @FXML
+    protected {{ c.control_class }}{{ c.generic }} {{ c.java_name }};
+{% endfor %}
+
+    protected {{ s.name }}ViewBase({{ s.view_model }} viewModel) {
+        this.viewModel = Objects.requireNonNull(viewModel, "viewModel");
+    }
+
+    @FXML
+    private void initialize() {
+{% for line in bindings %}
+        {{ line }}
+{% endfor %}
+        onViewReady();
+    }
+{% for name, body in handlers %}
+
+    @FXML
+    private void {{ name }}() {
+{% for line in body %}
+        {{ line }}
+{% endfor %}
+    }
+{% endfor %}
+
+    /** Called once the bindings are in place; add view-only behaviour here. */
+    protected void onViewReady() {
+    }
+}

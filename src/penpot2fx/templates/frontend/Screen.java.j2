@@ -1,0 +1,37 @@
+// {{ note }}
+package {{ p.frontend }};
+
+/** Screens of the design, with their board size. */
+public enum Screen {
+{% for s in p.screens %}
+    {{ s.constant }}({{ s.screen.name|jstr }}, {{ s.screen.root.rect.width|num }}, {{ s.screen.root.rect.height|num }}, {{ "true" if s.screen.dialog else "false" }}){{ "," if not loop.last else ";" }}
+{% endfor %}
+
+    private final String title;
+    private final double width;
+    private final double height;
+    private final boolean dialog;
+
+    Screen(String title, double width, double height, boolean dialog) {
+        this.title = title;
+        this.width = width;
+        this.height = height;
+        this.dialog = dialog;
+    }
+
+    public String title() {
+        return title;
+    }
+
+    public double width() {
+        return width;
+    }
+
+    public double height() {
+        return height;
+    }
+
+    public boolean isDialog() {
+        return dialog;
+    }
+}

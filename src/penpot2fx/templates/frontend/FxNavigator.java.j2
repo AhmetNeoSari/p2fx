@@ -1,0 +1,122 @@
+// {{ note }}
+package {{ p.frontend }};
+
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Consumer;
+import javafx.scene.Scene;
+import javafx.stage.Modality;
+import javafx.stage.Stage;
+
+/** {@link Navigator} on a JavaFX stage. Views are created once and kept. */
+public final class FxNavigator implements Navigator {
+    private final Stage stage;
+    private final Consumer<String> urlOpener;
+    private final Map<Screen, LoadedView> views = new EnumMap<>(Screen.class);
+    private final Map<Screen, Stage> dialogStages = new EnumMap<>(Screen.class);
+    private final Deque<Screen> history = new ArrayDeque<>();
+    private final Deque<Stage> openDialogs = new ArrayDeque<>();
+    private ViewFactory factory;
+    private Screen current;
+
+    public FxNavigator(Stage stage, Consumer<String> urlOpener) {
+        this.stage = Objects.requireNonNull(stage, "stage");
+        this.urlOpener = Objects.requireNonNull(urlOpener, "urlOpener");
+    }
+
+    public void attach(ViewFactory viewFactory) {
+        this.factory = Objects.requireNonNull(viewFactory, "viewFactory");
+    }
+
+    public void start(Screen first) {
+        show(first);
+    }
+
+    /** The screen in the main window. */
+    public Screen current() {
+        return current;
+    }
+
+    public LoadedView view(Screen screen) {
+        if (factory == null) {
+            throw new IllegalStateException("attach(ViewFactory) was not called");
+        }
+        return views.computeIfAbsent(screen, factory::create);
+    }
+
+    @Override
+    public void goTo(Screen screen) {
+        if (screen.isDialog()) {
+            openDialog(screen);
+            return;
+        }
+        if (screen == current) {
+            return;
+        }
+        if (current != null) {
+            history.push(current);
+        }
+        show(screen);
+    }
+
+    @Override
+    public void back() {
+        if (!history.isEmpty()) {
+            show(history.pop());
+        }
+    }
+
+    @Override
+    public void openDialog(Screen screen) {
+        LoadedView view = view(screen);
+        Stage dialog = dialogStages.computeIfAbsent(screen, key -> {
+            Stage created = new Stage();
+            created.initOwner(stage);
+            created.initModality(Modality.WINDOW_MODAL);
+            created.setTitle(key.title());
+            created.setScene(new Scene(view.root(), key.width(), key.height()));
+            created.setOnHidden(event -> {
+                openDialogs.remove(created);
+                view.viewModel().deactivate();
+            });
+            return created;
+        });
+        if (dialog.isShowing()) {
+            return;
+        }
+        openDialogs.push(dialog);
+        view.viewModel().activate();
+        dialog.show();
+    }
+
+    @Override
+    public void closeDialog() {
+        Stage top = openDialogs.peek();
+        if (top != null) {
+            top.hide();
+        }
+    }
+
+    @Override
+    public void openUrl(String url) {
+        urlOpener.accept(url);
+    }
+
+    private void show(Screen screen) {
+        LoadedView next = view(screen);
+        if (current != null) {
+            view(current).viewModel().deactivate();
+        }
+        Scene scene = stage.getScene();
+        if (scene == null) {
+            stage.setScene(new Scene(next.root(), screen.width(), screen.height()));
+        } else {
+            scene.setRoot(next.root());
+        }
+        current = screen;
+        next.viewModel().activate();
+    }
+}

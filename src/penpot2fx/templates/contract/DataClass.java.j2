@@ -1,0 +1,62 @@
+// {{ note }}
+package {{ cls.package }};
+
+{% for imp in imports %}
+import {{ imp }};
+{% endfor %}
+
+/** {{ cls.doc }} */
+public final class {{ cls.name }} {
+{% for f in cls.fields %}
+    private final {{ f.type.text }} {{ f.name }};
+{% endfor %}
+{% if cls.fields %}
+
+{% endif %}
+    public {{ cls.name }}({% for f in cls.fields %}{{ f.type.text }} {{ f.name }}{{ ", " if not loop.last }}{% endfor %}) {
+{% for f in cls.fields %}
+        this.{{ f.name }} = {{ f.name }};
+{% endfor %}
+    }
+{% for f in cls.fields %}
+
+    public {{ f.type.text }} {{ f.getter }}() {
+        return {{ f.name }};
+    }
+{% endfor %}
+
+    @Override
+    public boolean equals(Object other) {
+        if (this == other) {
+            return true;
+        }
+        if (other == null || getClass() != other.getClass()) {
+            return false;
+        }
+{% if cls.fields %}
+        {{ cls.name }} that = ({{ cls.name }}) other;
+        return {% for f in cls.fields %}Objects.equals(this.{{ f.name }}, that.{{ f.name }}){{ "\n                && " if not loop.last }}{% endfor %};
+{% else %}
+        return true;
+{% endif %}
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash({% for f in cls.fields %}{{ f.name }}{{ ", " if not loop.last }}{% endfor %});
+    }
+
+    @Override
+    public String toString() {
+{% if cls.fields %}
+        return "{{ cls.name }}{"
+{% for f in cls.fields %}
+                + "{{ ", " if not loop.first }}{{ f.name }}=" + {% if f.sensitive %}"***"{% else %}{{ f.name }}{% endif %}
+
+{% endfor %}
+                + "}";
+{% else %}
+        return "{{ cls.name }}{}";
+{% endif %}
+    }
+}
