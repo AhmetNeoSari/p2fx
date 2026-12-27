@@ -1502,7 +1502,7 @@ def build_controls(builder: DesignBuilder | None = None) -> tuple[DesignBuilder,
             first.setdefault(set_name, comp_id)
     page = b.page(f, "Screens")
     ids: dict[str, str] = {}
-    root = ids["root"] = b.add(page, "frame", "screen:Controls", w=400, h=680, fills=WHITE)
+    root = ids["root"] = b.add(page, "frame", "screen:Controls", w=400, h=760, fills=WHITE)
 
     def instance(set_name: str) -> dict[str, Any]:
         paint, _ = next(iter(CONTROL_VARIANTS[set_name].values()))
@@ -1535,6 +1535,8 @@ def build_controls(builder: DesignBuilder | None = None) -> tuple[DesignBuilder,
         ("refresh", "button:refresh", 160, 550, 120, 36, {"fills": _fill("#F3F4F6")}, None),
         ("help", "link:help", 24, 600, 100, 20, {}, "Yardım"),
         ("errorMessage", "label:errorMessage", 24, 630, 300, 20, {}, " "),
+        ("orders", "table:orders", 24, 660, 200, 80, {}, None),
+        ("logo", "image:logo", 240, 660, 60, 60, {"fills": _fill("#CBD5E1")}, None),
     ]
     # layers are added bottom to top in the reverse order: paint order != reading order
     for name, layer, x, y, w, h, extra, label in reversed(rows):

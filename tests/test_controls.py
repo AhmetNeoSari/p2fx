@@ -27,7 +27,7 @@ VIEW = "frontend/src/main/generated-resources/com/example/controls/frontend/cont
 # reading order of the focusable controls
 TAB_ORDER = [
     *("name", "secret", "notes", "agree", "small", "large", "bold", "city"),
-    *("items", "day", "level", "valve", "save", "refresh", "help"),
+    *("items", "day", "level", "valve", "save", "refresh", "help", "orders"),
 ]
 PSEUDO = {"Üzerinde": "hover", "Basılı": "pressed", "Pasif": "disabled", "Odak": "focused"}
 
@@ -109,6 +109,17 @@ def test_icon_beside_the_text_is_the_graphic(generated: Path) -> None:
     assert graphic[0].tag == f"{ns}SVGPath"
 
 
+def test_image_view_is_placed_like_a_shape(generated: Path) -> None:
+    """ImageView is not a Region and not in javafx.scene.control: FXML would not load."""
+    text = (generated / VIEW / "ControlsView.fxml").read_text(encoding="utf-8")
+    assert "javafx.scene.control.ImageView" not in text
+    assert "<?import javafx.scene.image.ImageView?>" in text
+    view = next(line for line in text.splitlines() if "<ImageView" in line)
+    assert 'fitWidth="60"' in view
+    assert "prefWidth" not in view
+    assert "minWidth" not in view
+
+
 def test_colour_variables_live_on_the_screen_root(generated: Path) -> None:
     tokens = (generated / VIEW).parent / "tokens.css"
     assert ".p2fx-screen {" in tokens.read_text(encoding="utf-8")
@@ -155,7 +166,7 @@ def test_keyboard_reaches_every_control_in_reading_order(
 ) -> None:
     out = _run(jdk, controls_app, "ControlsCheck", "keys")
     assert f"ORDER {' '.join(TAB_ORDER)}" in out
-    assert "BACK help" in out  # Shift+Tab from the first goes round to the last
+    assert "BACK orders" in out  # Shift+Tab from the first goes round to the last
 
 
 @pytest.mark.java

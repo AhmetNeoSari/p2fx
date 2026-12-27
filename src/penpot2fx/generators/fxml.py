@@ -640,7 +640,8 @@ class _ScreenWriter:
         """Size and position inside the parent; may return a wrapper around the element."""
         sizing = node.sizing
         rect = node.rect
-        is_shape = element.tag in ("SVGPath", "Ellipse", "BoolShape")
+        # not a Region: no min/pref/max size (an ImageView is sized by fitWidth/fitHeight)
+        is_shape = element.tag in ("SVGPath", "Ellipse", "BoolShape", "ImageView")
         if parent_kind == "constraint" and not sizing.absolute:
             h = node.constraints.horizontal or "left"
             v = node.constraints.vertical or "top"
@@ -996,9 +997,8 @@ class _ScreenWriter:
         return element
 
     def control_element(self, node: ir.Node, control: JControl, path: str) -> _Element:
-        tag = self.use(f"javafx.scene.control.{control.control_class}")
-        if control.control_class == "ImageView":
-            tag = self.use("javafx.scene.image.ImageView")
+        package = "image" if control.control_class == "ImageView" else "control"
+        tag = self.use(f"javafx.scene.{package}.{control.control_class}")
         attrs: list[tuple[str, str]] = []
         text_node = _text_of(node)
         text = _display_text(text_node.text) if text_node and text_node.text else ""
