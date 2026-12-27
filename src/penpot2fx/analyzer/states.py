@@ -13,7 +13,7 @@ from typing import Any, Final
 from penpot2fx import ir
 from penpot2fx.analyzer import convert
 from penpot2fx.identifiers import constant_case, words
-from penpot2fx.model import Package, PenpotFile, Shape
+from penpot2fx.model import Package, Page, PenpotFile, Shape
 from penpot2fx.naming import Role
 
 # Property names whose values are states; Turkish too ("durum")
@@ -42,6 +42,7 @@ INTERACTION: Final[dict[str, str]] = {
 }  # fmt: skip
 TRUE_WORDS: Final = frozenset({"true", "yes", "on", "1", "evet", "acik", "var"})
 FALSE_WORDS: Final = frozenset({"false", "no", "off", "0", "hayir", "kapali", "yok"})
+GLYPH_KINDS: Final = frozenset({"path", "bool", "circle", "rect", "frame"})
 SELECTABLE: Final = frozenset({Role.CHECKBOX, Role.TOGGLE, Role.RADIO})
 
 
@@ -134,6 +135,105 @@ def lost_changes(package: Package, owner: PenpotFile, shape: Shape) -> tuple[str
     if len(boards) > 1:
         lost.append("iç board'larının rengi")
     return str(component["variantId"]), lost
+
+
+def _selected(component: dict[str, Any]) -> bool | None:
+    """Whether a variant is the checked look; None when no property says so."""
+    for name, value in sorted(_props(component).items()):
+        if name in SELECTION_NAMES or name in STATE_NAMES:
+            flag = fold(value)
+            if interaction(value) == "selected":
+                return True
+            if name in SELECTION_NAMES and (flag in TRUE_WORDS or flag in FALSE_WORDS):
+                return flag in TRUE_WORDS
+    return None
+
+
+def drawn_selected(package: Package, owner: PenpotFile, shape: Shape) -> bool:
+    """Whether the design places the checked variant of a check box or toggle."""
+    component = package.find_component(shape, owner)
+    return bool(component and _selected(component))
+
+
+def _glyphs(source: PenpotFile, page: Page, root: Shape, prefix: str) -> tuple[ir.Node, ...]:
+    """The painted shapes below a control except its texts, in paint order."""
+
+    def silent(code: str, message: str) -> None:
+        """The shapes were reported where they are placed."""
+
+    out: list[ir.Node] = []
+
+    def visit(parent: Shape) -> None:
+        for shape in convert.paint_order(parent, page):
+            if shape.get("hidden") or shape.type == "text":
+                continue
+            kind = shape.type if shape.type in GLYPH_KINDS else None
+            style = convert.style(shape, source, silent)
+            if kind is not None and (style.fills or style.strokes):
+                out.append(
+                    ir.Node(
+                        id=f"{prefix}{len(out)}",
+                        name=shape.name,
+                        kind=ir.NodeKind(kind),
+                        rect=convert.relative_rect(shape, root),
+                        style=style,
+                        path=convert.path_data(shape, silent) if kind in ("path", "bool") else None,
+                        fill_rule=convert.fill_rule(shape),
+                        rotation=0.0
+                        if convert.baked_rotation(shape)
+                        else convert.num(shape.get("rotation")),
+                    )
+                )
+            if shape.type in ("frame", "group"):
+                visit(shape)
+
+    visit(root)
+    return tuple(out)
+
+
+def _within(inner: ir.Rect, outer: ir.Rect) -> bool:
+    return (
+        inner.x >= outer.x - 1
+        and inner.y >= outer.y - 1
+        and inner.x + inner.width <= outer.x + outer.width + 1
+        and inner.y + inner.height <= outer.y + outer.height + 1
+    )
+
+
+def check_look(
+    package: Package, owner: PenpotFile, page: Page, shape: Shape
+) -> ir.CheckLook | None:
+    """The drawn box with and without its mark: the control itself and its variant sibling.
+    Without a sibling, a shape inside the box is the mark. None: no box and mark are drawn."""
+    mine = _glyphs(owner, page, shape, f"{shape.id}#own")
+    component = package.find_component(shape, owner)
+    selected = _selected(component) if component else None
+    if component and selected is not None and component.get("variantId"):
+        source = package.file(str(shape.get("componentFile") or owner.id)) or owner
+        props = _props(component)
+        siblings = []
+        for record in source.components.values():
+            if record.get("variantId") != component["variantId"] or record.get("deleted"):
+                continue
+            if _selected(record) is not (not selected):
+                continue
+            theirs = _props(record)
+            distance = sum(props.get(k) != theirs.get(k) for k in set(props) | set(theirs))
+            siblings.append((distance, str(record.get("id", "")), record))
+        for _, _, record in sorted(siblings, key=lambda s: s[:2]):
+            home = source.page(str(record.get("mainInstancePage")))
+            main = home.shapes.get(str(record.get("mainInstanceId"))) if home else None
+            if home is None or main is None:
+                continue
+            other = _glyphs(source, home, main, f"{shape.id}#other")
+            if mine or other:
+                return ir.CheckLook(other, mine) if selected else ir.CheckLook(mine, other)
+    if len(mine) < 2:
+        return None
+    box = max(mine, key=lambda n: n.rect.width * n.rect.height)
+    if not all(_within(n.rect, box.rect) for n in mine):
+        return None
+    return ir.CheckLook((box,), mine)
 
 
 def state_styles(

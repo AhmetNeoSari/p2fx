@@ -507,6 +507,11 @@ class _Analyzer:
                 if assignment and assignment.role not in CONTAINER_ROLES
                 else ()
             ),
+            check=(
+                states.check_look(self.package, self.file, page, shape)
+                if assignment and assignment.role in (Role.CHECKBOX, Role.RADIO)
+                else None
+            ),
             include=include,
             children=children,
             paint_reversed=bool(children) and convert.reverses_children(shape),
@@ -712,8 +717,15 @@ class _Analyzer:
             if role in TEXT_INPUT_ROLES:
                 fields.append(ir.FieldSpec(name, ir.FieldKind.STRING, role, (node.id,)))
             elif role in (Role.CHECKBOX, Role.TOGGLE):
+                drawn_on = states.drawn_selected(self.package, self.file, control.shape)
                 fields.append(
-                    ir.FieldSpec(name, ir.FieldKind.BOOLEAN, role, (node.id,), default="false")
+                    ir.FieldSpec(
+                        name,
+                        ir.FieldKind.BOOLEAN,
+                        role,
+                        (node.id,),
+                        default="true" if drawn_on else "false",
+                    )
                 )
             elif role is Role.RADIO:
                 radio_groups[camel_case(control.assignment.flag("group") or "selection")].append(

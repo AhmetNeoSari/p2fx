@@ -587,6 +587,8 @@ class _Builder:
                 elif spec.role is Role.LABEL:
                     # a formatted number or flag starts at the design's example value
                     initial = spec.default or zero
+                elif spec.kind is ir.FieldKind.BOOLEAN and spec.default == "true":
+                    initial = "true"  # the design shows it checked
                 elif spec.kind is ir.FieldKind.DOUBLE and spec.default not in ("", "0"):
                     initial = spec.default
             else:

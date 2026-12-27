@@ -309,6 +309,14 @@ def ordered_children(shape: Shape, page: Page) -> list[Shape]:
     return list(reversed(children)) if reverses_children(shape) else children
 
 
+def paint_order(shape: Shape, page: Page) -> list[Shape]:
+    """Children from bottom to top: `shapes` order, and in a flex or grid the z-index first."""
+    children = page.children(shape)
+    if shape.layout is None:
+        return children
+    return sorted(children, key=lambda c: num(c.get("layoutItemZIndex")))
+
+
 def layout(shape: Shape, report: Report) -> ir.FlexLayout | ir.GridLayout | None:
     kind = shape.layout
     if kind is None:
@@ -417,6 +425,7 @@ def sizing(shape: Shape, report: Report) -> ir.ChildSizing:
         if align_self is None
         else choice(align_self, ALIGN_ITEMS, "start", "layoutItemAlignSelf", report),
         absolute=bool(shape.get("layoutItemAbsolute")),
+        z_index=int(num(shape.get("layoutItemZIndex"))),
         margin=m,
     )
 

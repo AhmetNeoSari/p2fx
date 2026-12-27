@@ -73,3 +73,4 @@ Kullanıcının eklediği `samples/public/Yeni_Dosya.penpot` (denizcilik HMI ope
 - Board'lara flex verilmiş, ama çocukların çoğu `layoutItemAbsolute`: akış sırası ve gap bir şey söylemez, konum yalnızca kutulardan okunur. Akış sırası çizim sırasının tersi olduğundan üst üste gelenler `viewOrder` ister.
 - Penpot bağlantısı olan her board'a akış (`flows`) açıyor, diyaloglara da; ilk akış başlangıç ekranı sayılamaz.
 - Sayfa arşiv için çoğaltılmış; `overrides` anahtarı sayfa adıyla yazılmalı (`Sayfa/id:...`).
+- `layoutItemZIndex` gerçekten kullanılıyor (`Yeni_Dosya_2.penpot`: tablo şeritleri -1, checkbox tiki 3). Yalnızca flex/grid çocuklarında geçerli; çizim sırasında katman sırasından önce gelir.

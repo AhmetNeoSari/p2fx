@@ -154,6 +154,7 @@ CSS_PROPERTIES: Final = frozenset(
         "-fx-font-weight",
         "-fx-max-width",  # Region: lets a column header's label use the column's width
         "-fx-opacity",
+        "-fx-label-padding",
         "-fx-padding",
         "-fx-prompt-text-fill",
         "-fx-size",  # TableColumnHeader: header height
@@ -483,12 +484,21 @@ class _ScreenWriter:
                     child_element.attrs.append(("GridPane.columnSpan", str(cell.column_span)))
                 child_element.attrs += self.cell_alignment(node.layout, cell)
             children.append(child_element)
-        stacked = node.paint_reversed and any(c.sizing.absolute for c in drawn)
+        leveled = node.layout is not None and len({c.sizing.z_index for c in drawn}) > 1
+        stacked = leveled or (node.paint_reversed and any(c.sizing.absolute for c in drawn))
         if stacked:
-            # the flow is the reverse of the paint order, and an absolute child overlaps it:
-            # the first child (Penpot's top layer) in front
-            for index, child_element in enumerate(children):
-                child_element.attrs.append(("viewOrder", str(index)))
+            # front to back: the higher z-index, then Penpot's top layer. The flow is the
+            # reverse of the paint order (first child on top), and an absolute child overlaps it
+            last = len(drawn) - 1
+            front = sorted(
+                range(len(drawn)),
+                key=lambda i: (
+                    -drawn[i].sizing.z_index if leveled else 0,
+                    i if node.paint_reversed else last - i,
+                ),
+            )
+            for order, index in enumerate(front):
+                children[index].attrs.append(("viewOrder", str(order)))
         if kind in ("pane", "constraint", "grid"):
             children = self.reading_order(
                 drawn, children, cells, stacked=stacked, top_first=node.paint_reversed
@@ -1196,7 +1206,8 @@ class _ScreenWriter:
                 inset = max(0.0, title.rect.x)
                 self.rules.append(
                     (f"{selector} .column-header .label",
-                     [*self.font_props(title, path), ("-fx-padding", f"0 0 0 {fmt(inset)}"),
+                     [*self.font_props(title, path),
+                      ("-fx-padding", _cell_pad(title, header, inset, cell=False)),
                       ("-fx-max-width", "100000"),
                       ("-fx-alignment", _css_pos("center", title.text.paragraphs[0].align
                                                  if title.text.paragraphs else "left"))])
@@ -1222,7 +1233,7 @@ class _ScreenWriter:
             if cell is not None:
                 font = [p for p in self.font_props(cell, path) if p[0] != "-fx-text-alignment"]
                 inset = max(0.0, cell.rect.x) if cell is not first else 0.0
-                pad = ("-fx-padding", f"0 0 0 {fmt(inset)}")
+                pad = ("-fx-padding", _cell_pad(cell, first, inset, cell=True))
                 self.rules.append(
                     (f"{selector} .table-cell", [*font, pad, ("-fx-alignment", "CENTER_LEFT")])
                 )
@@ -1306,6 +1317,9 @@ class _ScreenWriter:
         control is not one row or column of [icons] text [icons]."""
         visible = [c for c in node.children if not c.style.hidden]
         holder = next((c for c in visible if text_node is not None and text_node in c.walk()), None)
+        glyph = self.check_glyph(node, control, holder, path)
+        if glyph is not None:
+            return glyph
         icons = [c for c in visible if c is not holder]
         if not icons:
             return None
@@ -1356,6 +1370,66 @@ class _ScreenWriter:
         )
         self.icons[node.id] = [n for icon in icons for n in icon.walk()]
         return parts, display, gap
+
+    def check_glyph(
+        self, node: ir.Node, control: JControl, holder: ir.Node | None, path: str
+    ) -> tuple[list[str], str, float] | None:
+        """The designed box and mark in place of JavaFX's own: both looks lie in one pane and
+        `:selected` shows one of them."""
+        look = node.check
+        if look is None or control.control_class not in ("CheckBox", "RadioButton"):
+            return None
+        rects = [n.rect for n in (*look.off, *look.on)]
+        left, top = min(r.x for r in rects), min(r.y for r in rects)
+        right = max(r.x + r.width for r in rects)
+        bottom = max(r.y + r.height for r in rects)
+        display, gap = "GRAPHIC_ONLY", 0.0
+        if holder is not None:
+            text = holder.rect
+            if right <= text.x + 0.5:
+                display, gap = "LEFT", max(0.0, text.x - right)
+            elif left >= text.x + text.width - 0.5:
+                display, gap = "RIGHT", max(0.0, left - text.x - text.width)
+            else:
+                return None  # drawn around the text: not a box and its mark
+        name = control.java_name
+        layers = []
+        for suffix, nodes in (("off", look.off), ("on", look.on)):
+            layer = ir.Node(
+                id=f"{node.id}#{suffix}",
+                name=suffix,
+                kind=ir.NodeKind.GROUP,
+                rect=ir.Rect(0.0, 0.0, right - left, bottom - top),
+                style=ir.Style(),
+                children=tuple(
+                    replace(n, rect=replace(n.rect, x=n.rect.x - left, y=n.rect.y - top))
+                    for n in nodes
+                ),
+            )
+            layers.append(layer)
+            shown = suffix == "off"
+            cls = self.style_class(layer)
+            self.rules += [
+                (f"#{name} .{cls}", [("-fx-opacity", "1" if shown else "0")]),
+                (f"#{name}:selected .{cls}", [("-fx-opacity", "0" if shown else "1")]),
+            ]
+        holder_node = replace(layers[0], id=f"{node.id}#look", name="look", children=tuple(layers))
+        # JavaFX's own box and mark take no room and paint nothing
+        box, mark = ("box", "mark") if control.control_class == "CheckBox" else ("radio", "dot")
+        nothing = [("-fx-background-color", "transparent"), ("-fx-padding", "0")]
+        self.rules += [
+            (f"#{name}", [("-fx-label-padding", "0")]),
+            (f"#{name} > .{box}", nothing),
+            (f"#{name} > .{box} > .{mark}", nothing),
+        ]
+        self.text_pads[node.id] = (
+            min(top, holder.rect.y if holder else top),
+            0.0,
+            node.rect.height
+            - max(bottom, holder.rect.y + holder.rect.height if holder else bottom),
+            left if holder is None else min(left, holder.rect.x),
+        )
+        return [self.render(self.element(holder_node, None, "graphic", path))], display, gap
 
     # -- css -----------------------------------------------------------------------------
 
@@ -1887,6 +1961,19 @@ def group_notes(notes: list[Note]) -> dict[tuple[str, int], list[str]]:
         if note.path not in grouped[(note.category, note.stage)]:
             grouped[(note.category, note.stage)].append(note.path)
     return dict(sorted(grouped.items(), key=lambda kv: (kv[0][1], kv[0][0])))
+
+
+def _cell_pad(text: ir.Node, row: ir.Node, left: float, *, cell: bool) -> str:
+    """Padding that puts centred text at the designed height in its table row. `cell`: a
+    TableCell, whose skin takes the bottom padding off its height a second time."""
+    top = bottom = 0.0
+    if text in row.children:
+        shift = 2 * text.rect.y + text.rect.height - row.rect.height
+        if shift > 1:
+            top = min(shift, row.rect.height - text.rect.height)
+        elif shift < -1:
+            bottom = min(-shift, row.rect.height - text.rect.height) / (2 if cell else 1)
+    return f"{fmt(max(0.0, top))} 0 {fmt(max(0.0, bottom))} {fmt(left)}"
 
 
 def _icon_side(icon: ir.Rect, text: ir.Rect) -> str:

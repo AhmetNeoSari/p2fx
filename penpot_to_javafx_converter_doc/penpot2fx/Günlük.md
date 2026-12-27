@@ -66,3 +66,9 @@ durum: aktif
 
   Geçici `overrides` ile 19 ekran derleniyor ve çiziliyor. Tasarımda 10 lint hatası kaldı → [[Kullanıcıdan Beklenenler]] #10, #11.
 - `test_data.py` içindeki iki yükleniyor testi önceki commit'te de ara sıra düşüyordu (mock 400 ms); testte gecikme 2 sn verildi.
+- README yazıldı (`8a246bc`). Kullanıcı düzeltme metnini tasarımcı yapay zekâya verdi; yeni dosya (`samples/Yeni_Dosya_2.penpot`, git'te değil) 0 hata, 4 uyarı ile `overrides` olmadan üretiliyor: 19 ekran çiziliyor, 58 test geçiyor. Ortaya çıkan araç hataları düzeltildi:
+  - `layoutItemZIndex` okunmuyordu, şeritler tabloyu örtüyordu;
+  - çizilmiş checkbox JavaFX kutusunun yanında ikinci kutu oluyordu; `Checked=true` çizili kutu ve toggle artık seçili başlıyor;
+  - tablo yazısı satırda tasarlanan yükseklikte.
+
+  348 test. Açık: tasarımda son tablo satırları kısa olduğundan kaydırma çubuğu çıkıyor; duruma göre yazı kararı (#11) bekliyor.

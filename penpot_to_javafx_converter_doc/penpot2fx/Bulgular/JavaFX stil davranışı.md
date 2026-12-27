@@ -57,3 +57,7 @@ Stage 6'da JavaFX 17 ve JDK 11 üzerinde denenerek öğrenilenler.
 - 1px kenarlıklı tablo içerikten 2px yiyor. Tasarımdaki satırlar tabloyu tam dolduruyorsa dikey kaydırma çubuğu çıkıyor. Kabul edildi; tasarımda tabloya 2px pay bırakmak yetiyor.
 - `ListView`/`TableView` boşken `placeholder` düğümünü gösteriyor; Modena varsayılanı İngilizce "No content in table". Her ekran kendi `Label`'ını veriyor.
 - `ListChangeListener` `setAll` / `add` / `set` başına bir olay alıyor. Toplu uygulama olay sayısını azaltmıyor, yalnızca UI'ya aktarma sayısını azaltıyor (1004 değişiklik ≤3 aktarım).
+
+## Tablo hücresi ve çizilmiş checkbox
+- `TableCellSkinBase.layoutChildren` alt padding'i yükseklikten ikinci kez düşüyor (JavaFX 17 bayt kodunda görüldü). Ortalı metni yukarı almak için hücreye farkın yarısı, normal `Label`'a tamamı verilir.
+- Tasarımda çizilen kutu ve tik, `CheckBox` / `RadioButton`'ın `graphic`'i olur; JavaFX'in kendi `.box`/`.mark`'ı (`.radio`/`.dot`) padding 0 ve saydam yapılır, `:selected` iki görünüşten birini gösterir.

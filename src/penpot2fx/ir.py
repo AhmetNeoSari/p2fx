@@ -182,6 +182,7 @@ class ChildSizing:
     max_height: float | None = None
     align_self: str | None = None
     absolute: bool = False
+    z_index: int = 0  # of a flex or grid child: a higher one is painted later
     margin: Padding = field(default_factory=Padding)
 
 
@@ -224,6 +225,15 @@ class StateStyle:
 
 
 @dataclass(frozen=True, slots=True)
+class CheckLook:
+    """The box and mark a check box or radio button is drawn with, in both states: shapes
+    without children, in paint order, placed relative to the control."""
+
+    off: tuple[Node, ...]
+    on: tuple[Node, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class Node:
     id: str  # Penpot shape id
     name: str
@@ -246,6 +256,7 @@ class Node:
     component: str | None = None  # component name of an instance
     variant: tuple[tuple[str, str], ...] = ()
     states: tuple[StateStyle, ...] = ()  # controls only, sorted by pseudo-class
+    check: CheckLook | None = None  # check box and radio button only
     include: str | None = None  # an include occurrence: the part's name; no children here
     # children are in flow order, the reverse of Penpot's paint order (flex row/column, grid):
     # overlapping children must be stacked back (fxml: viewOrder)
