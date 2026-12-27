@@ -1,6 +1,6 @@
 ---
 durum: aktif
-aktif_asama: 8
+aktif_asama: 9
 guncelleme: 2026-12-27
 ---
 # penpot2fx
@@ -8,13 +8,13 @@ guncelleme: 2026-12-27
 Penpot tasarımını (`.penpot`) MVVM mimarisinde Java 11 / JavaFX projesine dönüştüren komut satırı aracı. Ayrıntılar: repo kökündeki `SPEC.md`.
 
 ## Durum
-- **Biten:** [[Stage 00 - Temel]] (`stage-0`), [[Stage 01 - Okuma]] (`stage-1`), [[Stage 02 - Anlam]] (`stage-2`), [[Stage 03 - İnce Dilim]] (`stage-3`), [[Stage 04 - Yeniden Üretim]] (`stage-4`), [[Stage 05 - Yerleşim]] (`stage-5`), [[Stage 06 - Stil]] (`stage-6`), [[Stage 07 - Kontroller]] (`stage-7`)
-- **Sıradaki:** [[Stage 08 - Gezinme]] (kullanıcının "devam" demesini bekliyor)
+- **Biten:** [[Stage 00 - Temel]] (`stage-0`), [[Stage 01 - Okuma]] (`stage-1`), [[Stage 02 - Anlam]] (`stage-2`), [[Stage 03 - İnce Dilim]] (`stage-3`), [[Stage 04 - Yeniden Üretim]] (`stage-4`), [[Stage 05 - Yerleşim]] (`stage-5`), [[Stage 06 - Stil]] (`stage-6`), [[Stage 07 - Kontroller]] (`stage-7`), [[Stage 08 - Gezinme]] (`stage-8`)
+- **Sıradaki:** [[Stage 09 - Veri]] (kullanıcının "devam" demesini bekliyor)
 - Üretilen proje artık gerçek tasarımla denenebilir: `p2fx generate tasarim.penpot --out proje`
 
 ## Bağlantılar
 - [[01 Yol Haritası]]
 - [[Kullanıcıdan Beklenenler]]
 - [[Günlük]]
-- Kararlar: [[ADR-001 Python seçimi]], [[ADR-002 Hedef ortam ve açık soruların cevapları]], [[ADR-003 Kurulum ve derleme arka ucu]], [[ADR-004 Kullanım hatası çıkış kodu]], [[ADR-005 Canlı durum ve komut modeli]], [[ADR-006 Okuyucu ve model tasarımı]], [[ADR-007 Anlam katmanı ve IR]], [[ADR-008 Üretilen proje düzeni ve sahiplik]], [[ADR-009 Yeniden üretim ve yeniden adlandırma]], [[ADR-010 Yerleşim eşlemesi]], [[ADR-011 Stil eşlemesi]], [[ADR-012 Kontroller ve durumlar]]
-- Bulgular: [[Geliştirme ortamı]], [[Kullanım senaryosu]], [[Penpot dosya formatı]], [[Penpot yerleşim davranışı]], [[JavaFX stil davranışı]]
+- Kararlar: [[ADR-001 Python seçimi]], [[ADR-002 Hedef ortam ve açık soruların cevapları]], [[ADR-003 Kurulum ve derleme arka ucu]], [[ADR-004 Kullanım hatası çıkış kodu]], [[ADR-005 Canlı durum ve komut modeli]], [[ADR-006 Okuyucu ve model tasarımı]], [[ADR-007 Anlam katmanı ve IR]], [[ADR-008 Üretilen proje düzeni ve sahiplik]], [[ADR-009 Yeniden üretim ve yeniden adlandırma]], [[ADR-010 Yerleşim eşlemesi]], [[ADR-011 Stil eşlemesi]], [[ADR-012 Kontroller ve durumlar]], [[ADR-013 Gezinme overlay ve include]]
+- Bulgular: [[Geliştirme ortamı]], [[Kullanım senaryosu]], [[Penpot dosya formatı]], [[Penpot yerleşim davranışı]], [[JavaFX stil davranışı]], [[Penpot prototip davranışı]]

@@ -35,3 +35,10 @@ durum: aktif
   - `.root` değişkenleri ScrollPane yüzünden hiç çözülmüyormuş, `.p2fx-screen`'e taşındı; `image` rolü FXML'de yüklenmiyormuş, düzeltildi.
 
   Klavye ve durum renkleri çalışan uygulamada ölçülüyor. 280 test. Kararlar → [[ADR-012 Kontroller ve durumlar]].
+- Kullanıcı "devam" dedi. [[Stage 08 - Gezinme]] bitti (`stage-8`):
+  - overlay'ler aynı pencerede, Penpot'un konum kuralıyla (kaynak koddan okundu → [[Penpot prototip davranışı]]); karartma, dışarı tıklama, toggle, modal Tab;
+  - `include` parçaları `fx:include` ile, paylaşılan ViewModel;
+  - animasyonlar raporlanıyor; `overrides` için `Sayfa/id:` anahtarı.
+
+  Satış ve Prototype örneklerinde overlay'ler doğru yerde. 292 test. Kararlar → [[ADR-013 Gezinme overlay ve include]].
+- Kullanıcıya bakan değişiklik: diyaloglar artık ayrı pencere değil → [[Kullanıcıdan Beklenenler]] #9.
