@@ -7,7 +7,8 @@ applied; lint reports them as suggestions.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from typing import Any, Final
 
 from penpot2fx import ir
@@ -58,6 +59,23 @@ class Assignment:
         return dict(self.flags).get(key)
 
 
+@dataclass(frozen=True, slots=True)
+class Rename:
+    """A layer whose Java name differs from the one in the lock file (SPEC 6)."""
+
+    page_id: str
+    shape_id: str
+    board_id: str  # the top-level board (screen) it belongs to; itself for a screen
+    location: str
+    role: Role
+    old: str
+    new: str
+
+    @property
+    def screen(self) -> bool:
+        return self.role in SCREEN_ROLES
+
+
 @dataclass
 class _Control:
     node: ir.Node
@@ -85,12 +103,27 @@ class Analysis:
     diagnostics: Diagnostics
     assignments: dict[tuple[str, str], Assignment]  # (page id, shape id)
     screen_shapes: dict[str, tuple[Page, Shape]]
+    renames: list[Rename] = field(default_factory=list)
+    # "page id/shape id" -> old Java name still used in p2fx.yaml after an accepted rename
+    aliases: dict[str, str] = field(default_factory=dict)
 
 
 def analyze(
-    package: Package, config_file: ConfigFile | None = None, file_selector: str | None = None
+    package: Package,
+    config_file: ConfigFile | None = None,
+    file_selector: str | None = None,
+    *,
+    pins: Mapping[str, str] | None = None,
+    accept_renames: bool = False,
+    aliases: Mapping[str, str] | None = None,
 ) -> Analysis:
-    return _Analyzer(package, config_file or ConfigFile(Config()), file_selector).run()
+    """`pins` maps "page id/shape id" to the Java name of the previous generation. A layer
+    renamed since keeps that name unless `accept_renames` (SPEC 6)."""
+    analyzer = _Analyzer(package, config_file or ConfigFile(Config()), file_selector)
+    analyzer.pins = dict(pins or {})
+    analyzer.accept_renames = accept_renames
+    analyzer.aliases = dict(aliases or {})
+    return analyzer.run()
 
 
 class _Analyzer:
@@ -107,6 +140,14 @@ class _Analyzer:
         self.screen_names: dict[str, str] = {}  # penpot board id -> screen name
         self.screen_aliases: dict[str, str] = {}  # ident / board name / java name -> screen name
         self.user_types: set[str] = set(self.config.types)
+        self.pins: dict[str, str] = {}
+        self.accept_renames = False
+        self.renames: list[Rename] = []
+        self.aliases: dict[str, str] = {}  # from the lock: renames accepted earlier
+        self.yaml_renames: list[Rename] = []  # old names p2fx.yaml may still use
+        self.used_aliases: dict[str, str] = {}
+        self.old_screen_names: dict[str, tuple[str, str]] = {}  # old -> (new, board id)
+        self.warned_screen_refs: set[str] = set()
 
     # -- helpers -----------------------------------------------------------------------
 
@@ -204,6 +245,81 @@ class _Analyzer:
                 if assignment:
                     self.assignments[page.id, shape.id] = assignment
 
+    def _apply_pins(self) -> None:
+        """SPEC 6: a renamed layer keeps its Java name until the rename is accepted."""
+        if not self.pins:
+            self._collect_yaml_renames()
+            return
+        for page in self.file.pages:
+            for shape in page.walk():
+                key = (page.id, shape.id)
+                assignment = self.assignments.get(key)
+                old = self.pins.get(f"{page.id}/{shape.id}")
+                if assignment is None or old is None or assignment.source == "override":
+                    continue  # overrides are edited in p2fx.yaml on purpose
+                screen = assignment.role in SCREEN_ROLES
+                to_java = (lambda t: pascal_case(t, fallback="Screen")) if screen else camel_case
+                new = to_java(assignment.ident)
+                if new == old or to_java(old) != old:
+                    continue
+                board_id = page.ancestry(shape)[0].id
+                rename = Rename(
+                    page.id, shape.id, board_id, page.describe(shape), assignment.role, old, new
+                )
+                self.renames.append(rename)
+                if self.accept_renames:
+                    self.diagnostics.info(
+                        "rename-applied",
+                        f"Java adı değişti: {old} → {new}",
+                        rename.location,
+                        hint="elle yazılmış dosyalarda değişmesi gereken yerler raporda",
+                        shape_id=shape.id,
+                    )
+                    continue
+                self.assignments[key] = replace(assignment, ident=old)
+                self.diagnostics.warn(
+                    "rename-pending",
+                    f"katman adı değişti ama Java adı '{old}' olarak tutuldu (yeni ad: '{new}')",
+                    rename.location,
+                    hint="yeni adı uygulamak için --accept-renames; etkisini önce "
+                    "'p2fx diff --accept-renames' ile görün",
+                    shape_id=shape.id,
+                )
+        self._collect_yaml_renames()
+
+    def _collect_yaml_renames(self) -> None:
+        """Old names p2fx.yaml may keep using: renames accepted now or in an earlier run."""
+        if self.accept_renames:
+            self.yaml_renames += self.renames
+        for page in self.file.pages:
+            for shape in page.walk():
+                old = self.aliases.get(f"{page.id}/{shape.id}")
+                assignment = self.assignments.get((page.id, shape.id))
+                if old is None or assignment is None:
+                    continue
+                screen = assignment.role in SCREEN_ROLES
+                current = (
+                    pascal_case(assignment.ident, fallback="Screen")
+                    if screen
+                    else camel_case(assignment.ident)
+                )
+                if current == old or any(
+                    r.shape_id == shape.id and r.old == old for r in self.yaml_renames
+                ):
+                    continue
+                board_id = page.ancestry(shape)[0].id
+                self.yaml_renames.append(
+                    Rename(
+                        page.id,
+                        shape.id,
+                        board_id,
+                        page.describe(shape),
+                        assignment.role,
+                        old,
+                        current,
+                    )
+                )
+
     # -- screens -----------------------------------------------------------------------
 
     def _find_screens(self) -> list[tuple[Page, Shape, Assignment]]:
@@ -253,10 +369,17 @@ class _Analyzer:
             self.screen_names[board.id] = name
             for alias in (name, assignment.ident, board.name):
                 self.screen_aliases.setdefault(alias, name)
+            for old in self._accepted(board.id, screen=True):
+                self.screen_aliases.setdefault(old, name)
+                self.old_screen_names[old] = (name, board.id)
             named.append((page, board, assignment, name))
         return named
 
     def _screen_ref(self, ref: str) -> str | None:
+        renamed = self.old_screen_names.get(ref)
+        if renamed is not None and ref not in self.warned_screen_refs:
+            self.warned_screen_refs.add(ref)
+            self._warn_yaml(renamed[1], ref, renamed[0])
         return self.screen_aliases.get(ref) or self.screen_aliases.get(pascal_case(ref))
 
     # -- nodes -------------------------------------------------------------------------
@@ -787,6 +910,76 @@ class _Analyzer:
         regular = [s for s in screens if not s.dialog]
         return (regular or screens)[0].name if screens else "Main"
 
+    def _accepted(self, board_id: str, screen: bool) -> dict[str, str]:
+        """Old Java names of one screen p2fx.yaml may still use -> new name."""
+        return {
+            r.old: r.new for r in self.yaml_renames if r.board_id == board_id and r.screen == screen
+        }
+
+    def _screen_key(self, board: Shape, name: str, assignment: Assignment) -> str:
+        """The key under `screens:`; after an accepted rename the old name still works."""
+        if name in self.config.screens:
+            return name
+        for old in self._accepted(board.id, screen=True):
+            if old in self.config.screens:
+                self._warn_yaml(board.id, old, name, "screens", old)
+                return old
+        return assignment.ident
+
+    def _renamed_config(self, board: Shape, key: str) -> ScreenConfig:
+        """SPEC 6: after --accept-renames, old names in p2fx.yaml are read as the new ones
+        (p2fx.yaml is the user's: it is never rewritten) and each use is reported."""
+        config = self.config.screens.get(key) or ScreenConfig()
+        renames = self._accepted(board.id, screen=False)
+        if not renames:
+            return config
+
+        def renamed(mapping: dict[str, Any], section: str) -> dict[str, Any]:
+            out: dict[str, Any] = {}
+            for name, value in mapping.items():
+                new = renames.get(name)
+                if new is not None and new not in mapping:
+                    self._warn_yaml(board.id, name, new, "screens", key, section, name)
+                out[new if new is not None and new not in mapping else name] = value
+            return out
+
+        actions: dict[str, ActionConfig] = {}
+        for name, original in renamed(config.actions, "actions").items():
+            action = original
+            if action.request is not None:
+                request = []
+                for index, field_name in enumerate(action.request):
+                    new = renames.get(field_name)
+                    if new is not None:
+                        old_name = next((o for o, n in renames.items() if n == name), name)
+                        self._warn_yaml(
+                            board.id,
+                            field_name,
+                            new,
+                            *("screens", key, "actions", old_name, "request", index),
+                        )
+                    request.append(new or field_name)
+                action = action.model_copy(update={"request": request})
+            actions[name] = action
+        return config.model_copy(
+            update={
+                "actions": actions,
+                "state": renamed(config.state, "state"),
+                "collections": renamed(config.collections, "collections"),
+            }
+        )
+
+    def _warn_yaml(self, board_id: str, old: str, new: str, *path: str | int) -> None:
+        for r in self.yaml_renames:
+            if r.board_id == board_id and r.old == old:
+                self.used_aliases[f"{r.page_id}/{r.shape_id}"] = old
+        self.diagnostics.warn(
+            "rename-yaml",
+            f"p2fx.yaml hâlâ eski adı kullanıyor: {old} → {new}",
+            self.config_file.where(*path),
+            hint=f"'{old}' yerine '{new}' yazın",
+        )
+
     def _check_config_screens(self) -> None:
         for key in self.config.screens:
             if key not in self.screen_aliases:
@@ -800,6 +993,7 @@ class _Analyzer:
     def run(self) -> Analysis:
         self._resolve_overrides()
         self._assign_roles()
+        self._apply_pins()
         found = self._find_screens()
         if not found:
             boards = [f"{p.name}/{b.name}" for p in self.file.pages for b in p.top_level_boards()]
@@ -816,8 +1010,8 @@ class _Analyzer:
         screens: list[ir.Screen] = []
         screen_shapes: dict[str, tuple[Page, Shape]] = {}
         for page, board, assignment, name in named:
-            key = name if name in self.config.screens else assignment.ident
-            screen_config = self.config.screens.get(key) or ScreenConfig()
+            key = self._screen_key(board, name, assignment)
+            screen_config = self._renamed_config(board, key)
             ctx = _ScreenContext(page, board, name, screen_config, key)
             root = self._node(page, board, None, ctx, None)
             fields, actions = self._fields_and_actions(ctx)
@@ -883,6 +1077,8 @@ class _Analyzer:
             self.diagnostics,
             self.assignments,
             screen_shapes,
+            self.renames,
+            dict(sorted(self.used_aliases.items())),
         )
 
 
