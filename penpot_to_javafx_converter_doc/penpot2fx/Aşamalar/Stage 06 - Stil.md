@@ -15,6 +15,7 @@ Dolgu, gradyan, kenarlık, gölge, metin, font, görsel, path, token.
 - [ ] Metin, TextFlow, satır yüksekliği, font yükleme
 - [ ] Görsel dolgu, path/bool → SVGPath, yedek yol
 - [ ] CSS uyarılarını testte hata say; görsel fark eşiği
+- [ ] Stage 5'ten kalanlar: tasarım yazı tiplerinin (Poppins, Work Sans) yüklenmesi; yerleşimdeki son sapmaların hemen hepsi yedek yazı tipinin genişliğinden. Büyük puntolu metinde satır yüksekliği ("393": 68 yerine 108 px). İçeriği boş boolean şekiller (alt şekillerden çizim). Ölçmek için `tests/layout_check.py` + `LayoutDump` hazır.
 
 ## Kabul ölçütleri
 CSS uyarısı sıfır. Görsel fark eşiğin altında.
