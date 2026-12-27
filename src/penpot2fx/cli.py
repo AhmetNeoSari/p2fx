@@ -210,6 +210,9 @@ def _diff(args: argparse.Namespace) -> int:
     if args.patch:
         for item in sorted(result.write, key=lambda f: f.path):
             target = out / item.path
+            if isinstance(item.content, bytes):
+                print(f"İkili dosya değişti: {item.path}")
+                continue
             before = target.read_text(encoding="utf-8", errors="replace") if target.exists() else ""
             sys.stdout.writelines(
                 difflib.unified_diff(

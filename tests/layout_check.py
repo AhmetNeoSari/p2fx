@@ -10,6 +10,8 @@ from dataclasses import dataclass
 
 from penpot2fx import ir
 from penpot2fx.generators.fxml import short_hash
+from penpot2fx.model import Package
+from penpot2fx.reader import read_objects
 
 
 @dataclass(frozen=True)
@@ -119,7 +121,10 @@ def root_causes(expected: dict[str, Placed], mismatches: list[Mismatch]) -> list
 def comparable(expected: dict[str, Placed], placed: Placed) -> bool:
     """Rotated nodes (and what is inside them) have no axis-aligned designed box to compare;
     a path without content has no size."""
-    if placed.node.kind in (ir.NodeKind.PATH, ir.NodeKind.BOOL) and not placed.node.path:
+    node = placed.node
+    if node.kind is ir.NodeKind.PATH and not node.path:
+        return False
+    if node.kind is ir.NodeKind.BOOL and not node.path and not node.children:
         return False
     current: Placed | None = placed
     while current is not None:
@@ -127,3 +132,17 @@ def comparable(expected: dict[str, Placed], placed: Placed) -> bool:
             return False
         current = expected.get(current.parent) if current.parent else None
     return True
+
+
+def board_thumbnail(package: Package, screen: ir.Screen) -> bytes | None:
+    """The picture Penpot keeps of a board (a full-size PNG made by the editor)."""
+    for penpot_file in package.files:
+        for record in penpot_file.thumbnails.values():
+            if (
+                isinstance(record, dict)
+                and record.get("frameId") == screen.root.id
+                and record.get("pageId") == screen.page_id
+            ):
+                media = str(record.get("mediaId"))
+                return read_objects(package, [media]).get(media)
+    return None

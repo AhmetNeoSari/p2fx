@@ -18,9 +18,13 @@ class Owner(StrEnum):
 @dataclass(frozen=True, slots=True)
 class OutputFile:
     path: str  # POSIX path relative to the project root
-    content: str
+    content: str | bytes  # bytes: fonts and images copied from the design
     owner: Owner
 
     @property
     def data(self) -> bytes:
-        return self.content.encode("utf-8")
+        return self.content if isinstance(self.content, bytes) else self.content.encode("utf-8")
+
+    @property
+    def binary(self) -> bool:
+        return isinstance(self.content, bytes)

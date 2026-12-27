@@ -58,6 +58,8 @@ class Stroke:
     width: float
     alignment: str = "center"  # inner | center | outer
     style: str = "solid"  # solid | dashed | dotted | mixed
+    cap: str = "butt"  # butt | round | square (line ends of open paths)
+    join: str = "miter"  # miter | round | bevel
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,6 +229,9 @@ class Node:
     constraints: Constraints = field(default_factory=Constraints)
     text: Text | None = None
     path: str | None = None  # SVG path data for path / bool
+    bool_op: str | None = None  # union | difference | intersection | exclude (bool shapes)
+    mask: bool = False  # a masked group: the first child (painted first) is the mask
+    fill_rule: str = "nonzero"  # nonzero | evenodd (paths)
     rotation: float = 0.0
     component: str | None = None  # component name of an instance
     variant: tuple[tuple[str, str], ...] = ()
@@ -340,13 +345,51 @@ class ProjectSpec:
 
 
 @dataclass(frozen=True, slots=True)
+class FontUse:
+    """A font as the design asks for it and how CSS reaches it (SPEC 5.2)."""
+
+    family: str
+    weight: int
+    italic: bool
+    css_family: str  # the family the file declares; the design's family without a file
+    css_bold: bool
+    css_italic: bool
+    file_name: str | None = None  # None: no file, the system font is used
+
+
+@dataclass(frozen=True, slots=True)
+class FontFile:
+    file_name: str
+    data: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class ImageAsset:
+    """An image of the design, bundled with the generated project."""
+
+    object_id: str
+    extension: str  # png | jpg | gif | bmp
+    data: bytes
+
+
+@dataclass(frozen=True, slots=True)
 class Design:
     project: ProjectSpec
     screens: tuple[Screen, ...]
     types: tuple[TypeSpec, ...]
     colors: tuple[tuple[str, Color], ...]  # library + token colors: css name -> color
-    fonts: tuple[tuple[str, tuple[int, ...]], ...]  # family -> weights
-    font_dirs: tuple[tuple[str, str], ...]  # family -> folder from p2fx.yaml
+    fonts: tuple[FontUse, ...] = ()  # sorted by (family, weight, italic)
+    font_files: tuple[FontFile, ...] = ()  # files to bundle and load, sorted by name
+    images: tuple[ImageAsset, ...] = ()  # sorted by object id
+
+    def image(self, object_id: str) -> ImageAsset | None:
+        return next((i for i in self.images if i.object_id == object_id), None)
+
+    def font(self, family: str, weight: int, italic: bool) -> FontUse | None:
+        return next(
+            (f for f in self.fonts if (f.family, f.weight, f.italic) == (family, weight, italic)),
+            None,
+        )
 
     def screen(self, name: str) -> Screen | None:
         return next((s for s in self.screens if s.name == name), None)

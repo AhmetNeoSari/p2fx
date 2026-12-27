@@ -6,6 +6,7 @@ otherwise. Maven may download JavaFX on the first run.
 
 from __future__ import annotations
 
+import itertools
 import os
 import shutil
 import subprocess
@@ -119,7 +120,23 @@ def _run(jdk: Path, cp: str, main_class: str, *args: str, props: tuple[str, ...]
     if "Unable to open DISPLAY" in result.stderr:
         pytest.skip("JavaFX için ekran yok")
     assert result.returncode == 0, result.stdout + result.stderr
+    css = css_warnings(result.stderr)
+    assert not css, "JavaFX CSS uyarıları:\n" + "\n".join(css)
     return result.stdout
+
+
+# JavaFX reports stylesheet problems through java.util.logging on stderr: a source line
+# naming the class, then the message (SPEC Stage 6: no CSS warnings)
+CSS_SOURCES = ("javafx.css.", "javafx.scene.CssStyleHelper", "com.sun.javafx.css.")
+
+
+def css_warnings(stderr: str) -> list[str]:
+    lines = stderr.splitlines()
+    return [
+        f"{source.strip()}: {message.strip()}"
+        for source, message in itertools.pairwise(lines)
+        if any(name in source for name in CSS_SOURCES)
+    ]
 
 
 @pytest.fixture(scope="module")
@@ -211,3 +228,16 @@ def test_accepted_rename_breaks_only_the_reported_line(
     vm.write_text(CAN_LOGIN.replace("canLogin()", "canSignIn()"), encoding="utf-8")
     result = _mvn(jdk, project, "package")
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_css_warnings_are_found() -> None:
+    stderr = (
+        "Dec 27, 2026 11:36:40 AM javafx.css.CssParser declaration\n"
+        "WARNING: CSS Error parsing '*{-fx-background-size: wrong}'\n"
+        "Dec 27, 2026 11:36:40 AM com.sun.javafx.application.PlatformImpl startup\n"
+        "WARNING: Unsupported JavaFX configuration\n"
+    )
+    assert css_warnings(stderr) == [
+        "Dec 27, 2026 11:36:40 AM javafx.css.CssParser declaration: "
+        "WARNING: CSS Error parsing '*{-fx-background-size: wrong}'"
+    ]

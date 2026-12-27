@@ -7,13 +7,16 @@ from the layout rules alone. The sales dashboard sample is checked at its design
 from __future__ import annotations
 
 import os
+import re
+import shutil
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-from layout_check import Box, compare, design_boxes, parse_dump, root_causes
+from layout_check import Box, board_thumbnail, compare, design_boxes, parse_dump, root_causes
+from penpot2fx import ir
 from penpot2fx.analyzer import analyze
 from penpot2fx.cli import main
 from penpot2fx.config import load_config
@@ -60,20 +63,33 @@ def lab_expected(width: float, height: float) -> dict[str, Box]:
         "corner": Box(width - 50, height - 50, 40, 40),
         "dot": Box((width - 20) / 2, height - 30, 20, 20),
         "stripe": Box(150 * width / 600, height - 15, 300 * width / 600, 10),
+        "glow": Box(width - 100, height - 50, 20, 20),
+        "wave": Box(100 * width / 600, 300, 100 * width / 600, 20),
     }
 
 
-def _generate_and_build(jdk: Path, design: Path, out: Path, yaml: str | None) -> str:  # noqa: F811
-    """Generates and packages a project; returns the classpath with the LayoutDump harness."""
+def _generate_and_build(
+    jdk: Path,  # noqa: F811
+    design: Path,
+    out: Path,
+    yaml: str | None,
+    fonts: Path | None = None,
+) -> str:
+    """Generates and packages a project; returns the classpath with the harness programs.
+    `fonts`: a folder of font files to bundle (copied to the project's fonts/ folder)."""
     out.mkdir()
     if yaml is not None:
         (out / "p2fx.yaml").write_text(yaml, encoding="utf-8")
+    if fonts is not None:
+        (out / "fonts").mkdir()
+        for font in sorted(fonts.glob("*.[ot]tf")):
+            shutil.copyfile(font, out / "fonts" / font.name)
     assert main(["generate", str(design), "--out", str(out)]) == ExitCode.OK
     result = _mvn(jdk, out, "package")
     assert result.returncode == 0, result.stdout + result.stderr
     classes = out.parent / f"{out.name}-harness"
     cp = _classpath(out)
-    sources = [str(HARNESS / "Fx.java"), str(HARNESS / "LayoutDump.java")]
+    sources = [str(HARNESS / n) for n in ("Fx.java", "LayoutDump.java", "ImageDiff.java")]
     subprocess.run(
         [str(jdk / "bin/javac"), "-d", str(classes), "-cp", cp, *sources], check=True, timeout=120
     )
@@ -128,20 +144,32 @@ def test_lab_scrolls_below_its_minimum_size(
     assert actual[_key(ids, "fillbar")].w == pytest.approx(80, abs=1)
 
 
-def test_sales_dashboard_matches_the_design(
+@pytest.fixture(scope="module")
+def sales(
     public_sample: Callable[[str], Path],
-    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
     jdk: Path,  # noqa: F811
-) -> None:
-    """Non-text shapes of the sample sit within 1 px of the design; the few that do not are
-    pushed by text, whose size depends on the installed fonts (Stage 6)."""
+) -> tuple[Path, Path, str]:
+    """The sales dashboard sample, built. Its font (Poppins) is not in the repository: put
+    the files in a folder named by P2FX_TEST_FONTS to bundle them."""
     design = public_sample("sales-dashboard-example-template.penpot")
-    out = tmp_path / "sales"
-    cp = _generate_and_build(jdk, design, out, SALES_YAML)
+    out = tmp_path_factory.mktemp("sales") / "sales"
+    fonts = Path(os.environ["P2FX_TEST_FONTS"]) if os.environ.get("P2FX_TEST_FONTS") else None
+    return design, out, _generate_and_build(jdk, design, out, SALES_YAML, fonts)
+
+
+def _sales_screen(design: Path, out: Path) -> tuple[ir.Screen, list[str]]:
     analysis = analyze(read_package(design), load_config(out / "p2fx.yaml"))
     screen = analysis.design.screen("SalesLight")
     assert screen is not None
-    size = [f"{round(v)}" for v in (screen.root.rect.width, screen.root.rect.height)]
+    return screen, [f"{round(v)}" for v in (screen.root.rect.width, screen.root.rect.height)]
+
+
+def test_sales_dashboard_matches_the_design(sales: tuple[Path, Path, str], jdk: Path) -> None:  # noqa: F811
+    """Non-text shapes of the sample sit within 1 px of the design; the few that do not are
+    pushed by text, whose size depends on the installed fonts."""
+    design, out, cp = sales
+    screen, size = _sales_screen(design, out)
     dumps = parse_dump(_run(jdk, cp, "LayoutDump", "com.example.sales", screen.constant, *size))
     expected = design_boxes(screen)
     checked, mismatches, _ = compare(expected, next(iter(dumps.values())))
@@ -149,3 +177,34 @@ def test_sales_dashboard_matches_the_design(
     report = "\n".join(m.render() for m in root_causes(expected, mismatches)[:30])
     assert checked > 450
     assert len(shapes) / checked < 0.05, report
+
+
+def test_sales_dashboard_looks_like_its_thumbnail(
+    sales: tuple[Path, Path, str],
+    jdk: Path,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    """Stage 6 visual check: the rendered screen against the board picture Penpot keeps in
+    the file. Text edges always differ a little (font rendering); paint, images, booleans
+    and masks must match. Measured: 1.5 % with Poppins, 2.2 % without."""
+    design, out, cp = sales
+    screen, size = _sales_screen(design, out)
+    reference = board_thumbnail(read_package(design), screen)
+    assert reference is not None
+    (tmp_path / "reference.png").write_bytes(reference)
+    snap = (f"-Dsnap={tmp_path}",)
+    _run(jdk, cp, "LayoutDump", "com.example.sales", screen.constant, *size, props=snap)
+    actual = tmp_path / f"{screen.constant.lower()}-{size[0]}x{size[1]}.png"
+    result = _run(
+        jdk,
+        cp,
+        "ImageDiff",
+        str(tmp_path / "reference.png"),
+        str(actual),
+        str(tmp_path / "diff.png"),
+        "48",
+    )
+    found = re.search(r"pixels (\d+) differing (\d+)", result)
+    assert found, result
+    share = int(found.group(2)) / int(found.group(1))
+    assert share < 0.03, f"{share:.1%} piksel farklı; fark görüntüsü: {tmp_path / 'diff.png'}"

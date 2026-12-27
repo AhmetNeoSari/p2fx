@@ -42,7 +42,7 @@ def render_sample_config(design: ir.Design) -> str:
         "",
         "# fonts:                              # tasarımdaki yazı tipleri ve klasörleri",
     ]
-    for family, _weights in design.fonts:
+    for family in sorted({f.family for f in design.fonts}):
         lines.append(f"#   {family}: fonts/")
     lines += [
         "",

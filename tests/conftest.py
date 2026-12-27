@@ -18,7 +18,7 @@ SAMPLE_SHA_PREFIXES: dict[str, str] = {
 }
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def public_sample() -> Callable[[str], Path]:
     """Return a function that resolves a public sample by name or skips the test."""
 

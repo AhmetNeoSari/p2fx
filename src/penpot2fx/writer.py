@@ -25,8 +25,9 @@ from penpot2fx.generators.files import OutputFile, Owner
 LOCK: Final = ".p2fx/lock.json"
 TMP: Final = ".p2fx/tmp"
 LOCK_FORMAT: Final = 1
-# A folder holding only these is still "new": write p2fx.yaml first, then generate.
-ALLOWED_IN_NEW: Final = frozenset({"p2fx.yaml", ".git"})
+# A folder holding only these is still "new": write p2fx.yaml (and put font files in the
+# default fonts/ folder beside it) first, then generate.
+ALLOWED_IN_NEW: Final = frozenset({"p2fx.yaml", "fonts", ".git"})
 
 
 class WriteError(P2fxError):

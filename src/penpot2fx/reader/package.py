@@ -446,3 +446,23 @@ def read_package(path: Path, limits: Limits | None = None) -> Package:
 
 
 __all__ = ["ROOT_ID", "read_package"]
+
+
+def read_objects(package: Package, object_ids: list[str]) -> dict[str, bytes]:
+    """Bytes of storage objects (images, thumbnails) by id; missing or unreadable ones are
+    left out. The package is opened again with the same bounds as the first read."""
+    wanted = [package.objects[i] for i in object_ids if i in package.objects]
+    out: dict[str, bytes] = {}
+    if not wanted:
+        return out
+    try:
+        with Archive(package.path) as archive:
+            for obj in wanted:
+                if obj.entry and archive.has(obj.entry):
+                    try:
+                        out[obj.id] = archive.read_bytes(obj.entry)
+                    except PenpotFormatError:
+                        continue
+    except PenpotFormatError:
+        return out
+    return out

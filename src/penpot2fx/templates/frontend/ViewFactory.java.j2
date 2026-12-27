@@ -26,6 +26,7 @@ public final class ViewFactory {
         this.backend = Objects.requireNonNull(backend, "backend");
         this.navigator = Objects.requireNonNull(navigator, "navigator");
         this.ui = Objects.requireNonNull(ui, "ui");
+        Fonts.load();
     }
 
     public LoadedView create(Screen screen) {

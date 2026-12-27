@@ -110,11 +110,11 @@ def test_style_and_text_in_ir(tmp_path: Path) -> None:
     assert title.text is not None
     assert title.text.plain == "Hoş geldiniz"
     assert title.text.paragraphs[0].runs[0].font_weight == 700
-    assert analysis_fonts(tmp_path) == (("Inter", (400, 700)),)
-
-
-def analysis_fonts(tmp_path: Path) -> tuple[tuple[str, tuple[int, ...]], ...]:
-    return _analyze(build_login(), tmp_path).design.fonts
+    fonts = _analyze(build_login(), tmp_path).design.fonts
+    assert [(f.family, f.weight, f.file_name) for f in fonts] == [
+        ("Inter", 400, None),
+        ("Inter", 700, None),
+    ]
 
 
 def test_analysis_is_deterministic(tmp_path: Path) -> None:
@@ -483,10 +483,10 @@ def test_unknown_values_and_unsupported_features_are_reported(tmp_path: Path) ->
         "value-unknown",
         "unsupported-blend",
         "unsupported-background-blur",
-        "unsupported-multi-shadow",
         "unsupported-letter-spacing",
         "unsupported-event",
     } <= codes
+    assert "unsupported-multi-shadow" not in codes  # an effect chain since Stage 6
     root = _screen(analysis, "Odd").root
     assert isinstance(root.layout, ir.FlexLayout)
     assert root.layout.direction == "row"  # safe default after the warning

@@ -1,0 +1,67 @@
+// {{ note }}
+package {{ p.frontend }};
+
+import javafx.beans.DefaultProperty;
+import javafx.collections.FXCollections;
+import javafx.collections.ListChangeListener;
+import javafx.collections.ObservableList;
+import javafx.scene.Group;
+import javafx.scene.shape.Shape;
+
+/**
+ * A Penpot boolean shape whose result the file does not store: computed from its operands
+ * with JavaFX shape operations (union, difference, intersection, exclude). The operands are
+ * not drawn; the result carries the style class {@code p2fx-bool}.
+ */
+@DefaultProperty("operands")
+public class BoolShape extends Group {
+    private final ObservableList<Shape> operands = FXCollections.observableArrayList();
+    private String operation = "union";
+
+    public BoolShape() {
+        operands.addListener((ListChangeListener<Shape>) change -> rebuild());
+    }
+
+    public ObservableList<Shape> getOperands() {
+        return operands;
+    }
+
+    public String getOperation() {
+        return operation;
+    }
+
+    public void setOperation(String value) {
+        operation = value;
+        rebuild();
+    }
+
+    private void rebuild() {
+        Shape result = null;
+        for (Shape operand : operands) {
+            if (result == null) {
+                result = Shape.union(operand, operand);
+                continue;
+            }
+            switch (operation) {
+                case "difference":
+                    result = Shape.subtract(result, operand);
+                    break;
+                case "intersection":
+                    result = Shape.intersect(result, operand);
+                    break;
+                case "exclude":
+                    result = Shape.subtract(Shape.union(result, operand), Shape.intersect(result, operand));
+                    break;
+                default:
+                    result = Shape.union(result, operand);
+                    break;
+            }
+        }
+        if (result == null) {
+            getChildren().clear();
+            return;
+        }
+        result.getStyleClass().add("p2fx-bool");
+        getChildren().setAll(result);
+    }
+}

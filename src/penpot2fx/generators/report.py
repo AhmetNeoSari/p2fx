@@ -31,6 +31,10 @@ def _grouped(items: list[Diagnostic], shown: int = 3) -> list[str]:
     return lines
 
 
+# Turkish locative suffix after a numeral (Stage 6'da, Stage 7'de), by its last digit
+_IN = ("'da", "'de", "'de", "'te", "'te", "'te", "'da", "'de", "'de", "'da")
+
+
 def render_report(
     project: JProject,
     diagnostics: list[Diagnostic],
@@ -115,7 +119,12 @@ def render_report(
         lines.append("Yok.")
     for (category, stage), paths in grouped.items():
         shown = "; ".join(paths[:5]) + (f" ve {len(paths) - 5} yer daha" if len(paths) > 5 else "")
-        lines.append(f"- {category} (Stage {stage}'te ele alınacak): {len(paths)} yer: {shown}")
+        when = (
+            "JavaFX'te birebir karşılığı yok"
+            if stage == 0
+            else f"Stage {stage}{_IN[stage % 10]} ele alınacak"
+        )
+        lines.append(f"- {category} ({when}): {len(paths)} yer: {shown}")
     lines += _grouped(problems)
     infos = [d for d in diagnostics if d.severity is Severity.INFO]
     if infos:

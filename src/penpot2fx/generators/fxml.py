@@ -44,6 +44,7 @@ BLEND: Final = {
 _POS_V: Final = {"start": "TOP", "center": "CENTER", "end": "BOTTOM", "stretch": "TOP"}
 _POS_H: Final = {"start": "LEFT", "center": "CENTER", "end": "RIGHT", "stretch": "LEFT"}
 USE_PREF: Final = "-Infinity"
+PLACEHOLDER: Final = "#e2e8f0"  # stands in for an image JavaFX cannot show
 _FRACTION: Final = re.compile(r'pref(?:Width|Height)="\d+\.\d')
 DISTRIBUTED: Final = frozenset({"space-between", "space-around", "space-evenly"})
 
@@ -77,6 +78,53 @@ def short_hash(node_id: str, length: int = 8) -> str:
 
 def _pct(value: float) -> str:
     return f"{fmt(value * 100)}%"
+
+
+# The JavaFX CSS properties the generator writes (JavaFX CSS Reference Guide, JavaFX 11-17).
+# JavaFX ignores an unknown property silently, so css() refuses anything else; looked-up
+# colours (-color-*, -p2fx-*) are variables, not properties.
+CSS_PROPERTIES: Final = frozenset(
+    {
+        "-fx-alignment",
+        "-fx-background",
+        "-fx-background-color",
+        "-fx-background-image",
+        "-fx-background-insets",
+        "-fx-background-position",
+        "-fx-background-radius",
+        "-fx-background-repeat",
+        "-fx-background-size",
+        "-fx-blend-mode",
+        "-fx-border-color",
+        "-fx-border-insets",
+        "-fx-border-radius",
+        "-fx-border-style",
+        "-fx-border-width",
+        "-fx-effect",
+        "-fx-fill",
+        "-fx-font-family",
+        "-fx-font-size",
+        "-fx-font-style",
+        "-fx-font-weight",
+        "-fx-opacity",
+        "-fx-padding",
+        "-fx-prompt-text-fill",
+        "-fx-strikethrough",
+        "-fx-stroke",
+        "-fx-stroke-dash-array",
+        "-fx-stroke-line-cap",
+        "-fx-stroke-line-join",
+        "-fx-stroke-type",
+        "-fx-stroke-width",
+        "-fx-text-alignment",
+        "-fx-text-fill",
+        "-fx-underline",
+    }
+)
+
+
+def css_property_known(name: str) -> bool:
+    return name in CSS_PROPERTIES or name.startswith(("-color-", "-p2fx-"))
 
 
 def paint_css(paint: ir.Fill) -> str | None:
@@ -132,14 +180,17 @@ class _Element:
     attrs: list[tuple[str, str]] = field(default_factory=list)
     children: list[_Element] = field(default_factory=list)
     text_children: list[str] = field(default_factory=list)  # raw XML (property elements)
+    children_tag: str = "children"  # the property the child elements go into
 
 
 class _ScreenWriter:
-    def __init__(self, js: JScreen, controller: str) -> None:
+    def __init__(self, js: JScreen, controller: str, design: ir.Design) -> None:
         self.js = js
+        self.design = design
         self.controller = controller
         self.imports: set[str] = set()
         self.rules: list[tuple[str, list[tuple[str, str]]]] = []
+        self.effects: dict[str, str] = {}  # node id -> <effect> property element
         self.messages: dict[str, str] = {}
         self.notes: list[Note] = []
         self.classes: dict[str, str] = {}
@@ -191,10 +242,10 @@ class _ScreenWriter:
         for raw in element.text_children:
             lines.extend(f"{pad}    {line}" for line in raw.split("\n"))
         if element.children:
-            lines.append(f"{pad}    <children>")
+            lines.append(f"{pad}    <{element.children_tag}>")
             for child in element.children:
                 self._write(child, depth + 2, lines)
-            lines.append(f"{pad}    </children>")
+            lines.append(f"{pad}    </{element.children_tag}>")
         lines.append(f"{pad}</{element.tag}>")
 
     def element(
@@ -217,6 +268,8 @@ class _ScreenWriter:
                 self.note("include rolü düz kapsayıcı olarak çizildi", 8, path)
         elif node.kind is ir.NodeKind.TEXT:
             element = self.text_element(node, path)
+        elif node.kind is ir.NodeKind.BOOL and not node.path:
+            element = self.bool_element(node, path)
         elif node.kind in (ir.NodeKind.PATH, ir.NodeKind.BOOL):
             element = self.path_element(node, path)
         elif node.kind is ir.NodeKind.CIRCLE:
@@ -224,10 +277,12 @@ class _ScreenWriter:
         else:
             element = _Element(self.use("javafx.scene.layout.Region"))
             element.attrs.append(("styleClass", self.box_style(node, path)))
-            if node.kind in (ir.NodeKind.IMAGE, ir.NodeKind.SVG_RAW):
-                self.note("görsel ve ham SVG yerine boş kutu kondu", 6, path)
+            if node.kind is ir.NodeKind.SVG_RAW:
+                self.note("ham SVG yerine boş kutu kondu", 0, path)
         if control is not None and control.control_class:
             element.attrs.insert(0, ("fx:id", control.java_name))
+        if node.id in self.effects:
+            element.text_children.append(self.effects[node.id])
         if node.style.hidden:
             element.attrs += [("visible", "false"), ("managed", "false")]
         if node.rotation:
@@ -260,7 +315,7 @@ class _ScreenWriter:
                     self.note(f"sarmalı flex'te '{layout.justify_content}' başa yaslandı", 5, path)
             else:
                 if layout.wrap:
-                    self.note("tek satıra sığan sarmalı flex sarmasız kutuya çevrildi", 5, path)
+                    self.note("tek satıra sığan sarmalı flex sarmasız kutuya çevrildi", 0, path)
                 tag = self.use("javafx.scene.layout.VBox" if column else "javafx.scene.layout.HBox")
                 kind = "vbox" if column else "hbox"
                 if gap and not self.distributes(node):
@@ -305,7 +360,16 @@ class _ScreenWriter:
         element.text_children = [e for e in extra if e]
         cells = self.grid_cells(node.layout) if isinstance(node.layout, ir.GridLayout) else {}
         children: list[_Element] = []
-        for child in node.children:
+        drawn = node.children
+        if node.mask:
+            # Penpot masks with the first child's outline; JavaFX clips with a shape
+            mask, drawn = node.children[0], node.children[1:]
+            clip = self.outline(mask, f"{path} / {mask.name}")
+            if clip is not None:
+                element.text_children.append(f"<clip>\n{self.render(clip)}\n</clip>")
+            if mask.style.opacity < 0.9999 or any(f.gradient for f in mask.style.fills):
+                self.note("yumuşak (saydam ya da gradyanlı) maske keskin kırpma oldu", 0, path)
+        for child in drawn:
             child_path = f"{path} / {child.name}"
             child_element = self.element(
                 child, node, kind, child_path, self.child_resizes(child, kind, resizes)
@@ -511,7 +575,7 @@ class _ScreenWriter:
         """Size and position inside the parent; may return a wrapper around the element."""
         sizing = node.sizing
         rect = node.rect
-        is_shape = element.tag in ("SVGPath", "Ellipse")
+        is_shape = element.tag in ("SVGPath", "Ellipse", "BoolShape")
         if parent_kind == "constraint" and not sizing.absolute:
             h = node.constraints.horizontal or "left"
             v = node.constraints.vertical or "top"
@@ -526,10 +590,9 @@ class _ScreenWriter:
                 element.attrs.append((f"{owner}.horizontal", h))
             if v != "top":
                 element.attrs.append((f"{owner}.vertical", v))
-            if is_shape and (h in ("leftright", "scale") or v in ("topbottom", "scale")):
-                self.note(
-                    "vektör şekil kısıtla yeniden boyutlanmıyor, yalnızca yer değiştiriyor", 6, path
-                )
+            stretched = h in ("leftright", "scale") or v in ("topbottom", "scale")
+            if is_shape and stretched and node.style.strokes:
+                self.note("gerilen vektör şeklin çizgi kalınlığı da ölçekleniyor", 0, path)
             if not is_shape:
                 element.attrs += self.size_attrs(
                     node,
@@ -671,33 +734,181 @@ class _ScreenWriter:
     # -- leaves --------------------------------------------------------------------------
 
     def text_element(self, node: ir.Node, path: str) -> _Element:
+        if node.text is not None and _mixed(node.text):
+            return self.text_flow(node, node.text, path)
         tag = self.use("javafx.scene.control.Label")
-        text = node.text.plain if node.text else ""
+        text = _display_text(node.text) if node.text else ""
         key = f"{self.js.css_name}.text.{short_hash(node.id)}"
         attrs = [("text", self.message(key, text))]
         if node.text is not None and node.text.grow != "auto-width":
             attrs.append(("wrapText", "true"))
+        if node.text is not None:
+            attrs.append((f"{self.view_support}.lineHeight", fmt(_line_height(node.text))))
         element = _Element(tag, attrs)
         element.attrs.append(("styleClass", self.text_style(node, node, path)))
         return element
+
+    @property
+    def view_support(self) -> str:
+        return self.use(f"{self.base_package}.ViewSupport")
+
+    def text_flow(self, node: ir.Node, text: ir.Text, path: str) -> _Element:
+        """Rich text (SPEC 5.2): one Text per run of its own style."""
+        tag = self.use("javafx.scene.text.TextFlow")
+        cls = self.style_class(node)
+        box = self.box_props(node, path)
+        if box:
+            self.rules.append((f".{cls}", box))
+        align = text.paragraphs[0].align if text.paragraphs else "left"
+        attrs = [
+            ("textAlignment", {"justify": "JUSTIFY"}.get(align, align.upper())),
+            (f"{self.view_support}.lineHeight", fmt(_line_height(text))),
+            ("styleClass", cls),
+        ]
+        if text.vertical_align != "top":
+            self.note("zengin metinde dikey hizalama üstte kaldı", 0, path)
+        if len({p.align for p in text.paragraphs}) > 1:
+            self.note("zengin metinde paragraf başına hizalama ilk paragrafınki oldu", 0, path)
+        runs = [
+            (run, index == len(paragraph.runs) - 1 and p_index < len(text.paragraphs) - 1)
+            for p_index, paragraph in enumerate(text.paragraphs)
+            for index, run in enumerate(paragraph.runs)
+        ]
+        children = []
+        text_tag = self.use("javafx.scene.text.Text")
+        for index, (run, breaks) in enumerate(runs):
+            key = f"{self.js.css_name}.text.{short_hash(node.id)}.{index}"
+            value = _transform(run.text, run.text_transform) + ("\n" if breaks else "")
+            run_cls = f"{cls}-{index}"
+            self.rules.append((f".{run_cls}", self.run_props(run, path)))
+            children.append(
+                _Element(text_tag, [("text", self.message(key, value)), ("styleClass", run_cls)])
+            )
+        return _Element(tag, attrs, children)
+
+    def run_props(self, run: ir.TextRun, path: str) -> list[tuple[str, str]]:
+        props = [("-fx-font-size", f"{fmt(run.font_size)}px"), *self.font_face(run)]
+        if run.color is not None:
+            props.append(("-fx-fill", color_css(run.color)))
+        if run.underline:
+            props.append(("-fx-underline", "true"))
+        if run.strikethrough:
+            props.append(("-fx-strikethrough", "true"))
+        if run.letter_spacing:
+            self.note("harf aralığı çizilmedi", 0, path)
+        return props
 
     def path_element(self, node: ir.Node, path: str) -> _Element:
         tag = self.use("javafx.scene.shape.SVGPath")
         element = _Element(tag, [("content", node.path or "")])
         if not node.path:
-            self.note("boş path içeriği", 6, path)
+            self.note("boş path içeriği", 0, path)
+        if node.fill_rule == "evenodd":
+            element.attrs.append(("fillRule", "EVEN_ODD"))
         cls = self.style_class(node)
-        props: list[tuple[str, str]] = []
-        fill = next((c for f in reversed(node.style.fills) if (c := first_color(f))), None)
-        props.append(("-fx-fill", fill or "transparent"))
-        if node.style.strokes:
-            stroke = node.style.strokes[-1]
-            color = first_color(stroke.fill)
-            if color:
-                props += [("-fx-stroke", color), ("-fx-stroke-width", fmt(stroke.width))]
+        props = self.shape_paint(node, path, closed="Z" in (node.path or "").upper())
         self.common_effects(node, props, path)
         self.rules.append((f".{cls}", props))
         element.attrs.append(("styleClass", cls))
+        return element
+
+    def shape_paint(self, node: ir.Node, path: str, closed: bool = True) -> list[tuple[str, str]]:
+        """Fill and stroke of a JavaFX shape (SVGPath, Ellipse, a computed boolean)."""
+        fills = [css for f in node.style.fills if (css := paint_css(f))]
+        if any(f.image for f in node.style.fills):
+            self.note("şekil içindeki görsel dolgu çizilmedi", 0, path)
+        if len(fills) > 1:
+            self.note("şeklin birden çok dolgusundan yalnızca üstteki çizildi", 0, path)
+        props = [("-fx-fill", fills[-1] if fills else "transparent")]
+        if node.style.strokes:
+            if len(node.style.strokes) > 1:
+                self.note("birden çok kenarlıktan yalnızca biri çizildi", 0, path)
+            stroke = node.style.strokes[-1]
+            paint = paint_css(stroke.fill)
+            if paint:
+                w = stroke.width
+                props += [("-fx-stroke", paint), ("-fx-stroke-width", fmt(w))]
+                if closed and stroke.alignment != "center":
+                    kind = "inside" if stroke.alignment == "inner" else "outside"
+                    props.append(("-fx-stroke-type", kind))
+                if stroke.cap != "butt":
+                    props.append(("-fx-stroke-line-cap", stroke.cap))
+                if stroke.join != "miter":
+                    props.append(("-fx-stroke-line-join", stroke.join))
+                if stroke.style == "dashed":
+                    props.append(("-fx-stroke-dash-array", f"{fmt(4 * w)} {fmt(4 * w)}"))
+                elif stroke.style == "dotted":
+                    props.append(("-fx-stroke-dash-array", f"{fmt(w)} {fmt(2 * w)}"))
+        return props
+
+    def render(self, element: _Element) -> str:
+        lines: list[str] = []
+        self._write(element, 1, lines)
+        return "\n".join(lines)
+
+    def outline(self, node: ir.Node, path: str) -> _Element | None:
+        """The node's geometry as a JavaFX shape in its parent's coordinates (masks and
+        boolean operands); None when it has no outline JavaFX can compute."""
+        r = node.rect
+        element: _Element | None = None
+        if node.kind in (ir.NodeKind.PATH, ir.NodeKind.BOOL) and node.path:
+            element = _Element(
+                self.use("javafx.scene.shape.SVGPath"),
+                [("content", node.path), ("layoutX", fmt(r.x)), ("layoutY", fmt(r.y))],
+            )
+            if node.fill_rule == "evenodd":
+                element.attrs.append(("fillRule", "EVEN_ODD"))
+        elif node.kind is ir.NodeKind.CIRCLE:
+            element = _Element(
+                self.use("javafx.scene.shape.Ellipse"),
+                [
+                    ("centerX", fmt(r.x + r.width / 2)),
+                    ("centerY", fmt(r.y + r.height / 2)),
+                    ("radiusX", fmt(r.width / 2)),
+                    ("radiusY", fmt(r.height / 2)),
+                ],
+            )
+        elif node.kind in (ir.NodeKind.RECT, ir.NodeKind.FRAME, ir.NodeKind.IMAGE):
+            attrs = [
+                ("x", fmt(r.x)),
+                ("y", fmt(r.y)),
+                ("width", fmt(r.width)),
+                ("height", fmt(r.height)),
+            ]
+            radius = max(node.style.radii)
+            if radius:
+                if len(set(node.style.radii)) > 1:
+                    self.note("köşe yarıçapları farklı; en büyüğü kullanıldı", 0, path)
+                attrs += [("arcWidth", fmt(2 * radius)), ("arcHeight", fmt(2 * radius))]
+            element = _Element(self.use("javafx.scene.shape.Rectangle"), attrs)
+        else:
+            self.note("bu şeklin dış hattı maske/boolean için hesaplanamadı", 0, path)
+            return None
+        if node.rotation:
+            element.attrs.append(("rotate", fmt(node.rotation)))
+        return element
+
+    def bool_element(self, node: ir.Node, path: str) -> _Element:
+        """A boolean shape without stored path data: computed at run time (Shape ops)."""
+        operands = [
+            o
+            for child in node.children
+            if not child.style.hidden
+            and (o := self.outline(child, f"{path} / {child.name}")) is not None
+        ]
+        # operand geometry is already relative to the bool (IR convention)
+        cls = self.style_class(node)
+        self.rules.append((f".{cls} .p2fx-bool", self.shape_paint(node, path)))
+        effects: list[tuple[str, str]] = []
+        self.common_effects(node, effects, path)
+        if effects:
+            self.rules.append((f".{cls}", effects))
+        element = _Element(
+            self.use(f"{self.base_package}.BoolShape"),
+            [("operation", node.bool_op or "union"), ("styleClass", cls)],
+            operands,
+        )
+        element.children_tag = "operands"
         return element
 
     def ellipse_element(self, node: ir.Node) -> _Element:
@@ -713,16 +924,7 @@ class _ScreenWriter:
             ],
         )
         cls = self.style_class(node)
-        props: list[tuple[str, str]] = []
-        fill = next((c for f in reversed(node.style.fills) if (c := first_color(f))), None)
-        props.append(("-fx-fill", fill or "transparent"))
-        if node.style.strokes:
-            color = first_color(node.style.strokes[-1].fill)
-            if color:
-                props += [
-                    ("-fx-stroke", color),
-                    ("-fx-stroke-width", fmt(node.style.strokes[-1].width)),
-                ]
+        props = self.shape_paint(node, node.name)
         self.common_effects(node, props, node.name)
         self.rules.append((f".{cls}", props))
         element.attrs.append(("styleClass", cls))
@@ -734,7 +936,7 @@ class _ScreenWriter:
             tag = self.use("javafx.scene.image.ImageView")
         attrs: list[tuple[str, str]] = []
         text_node = _text_of(node)
-        text = text_node.text.plain if text_node and text_node.text else ""
+        text = _display_text(text_node.text) if text_node and text_node.text else ""
         name = control.java_name
         if control.control_class in TEXTUAL_CONTROLS and text_node is not None:
             attrs.append(("text", self.message(f"{self.js.css_name}.{name}.text", text)))
@@ -777,9 +979,15 @@ class _ScreenWriter:
         props: list[tuple[str, str]] = []
         style = node.style
         backgrounds = []
+        images: list[tuple[ir.ImageAsset, ir.Fill]] = []
         for paint in style.fills:
             if paint.image is not None:
-                self.note("görsel dolgu çizilmedi", 6, path)
+                asset = self.design.image(paint.image)
+                if asset is None:
+                    backgrounds.append(PLACEHOLDER)
+                    self.note("görsel açılamadı; yerine gri yer tutucu kondu", 0, path)
+                else:
+                    images.append((asset, paint))
                 continue
             css = paint_css(paint)
             if css:
@@ -789,13 +997,25 @@ class _ScreenWriter:
             props.append(("-fx-background-color", ", ".join(backgrounds)))
             if any(style.radii):
                 props.append(("-fx-background-radius", radii))
+        if images:
+            asset, paint = images[-1]  # the top one
+            if len(images) > 1:
+                self.note("birden çok görsel dolgudan yalnızca üstteki çizildi", 0, path)
+            if paint.opacity < 0.9999:
+                self.note("görsel dolgunun saydamlığı çizilmedi", 0, path)
+            if any(style.radii):
+                self.note("köşe yuvarlaması görsel dolguyu kırpmıyor", 0, path)
+            props += [
+                ("-fx-background-image", f'url("../images/{asset.object_id}.{asset.extension}")'),
+                ("-fx-background-size", "cover" if paint.image_keep_aspect else "100% 100%"),
+                ("-fx-background-position", "center"),
+                ("-fx-background-repeat", "no-repeat"),
+            ]
         if style.strokes:
             if len(style.strokes) > 1:
-                self.note("birden çok kenarlıktan yalnızca biri çizildi", 6, path)
+                self.note("birden çok kenarlıktan yalnızca biri çizildi", 0, path)
             stroke = style.strokes[-1]
-            color = first_color(stroke.fill)
-            if stroke.fill.gradient is not None:
-                self.note("gradyan kenarlık düz renge çevrildi", 6, path)
+            color = paint_css(stroke.fill)
             if color:
                 inset = {"inner": 0.0, "center": -stroke.width / 2, "outer": -stroke.width}[
                     stroke.alignment
@@ -816,7 +1036,12 @@ class _ScreenWriter:
         style = node.style
         if style.opacity < 0.9999:
             props.append(("-fx-opacity", fmt(style.opacity)))
-        if style.shadows:
+        if any(s.spread for s in style.shadows):
+            self.note("gölge yayılımı (spread) yaklaşık", 0, path)
+        if len(style.shadows) > 1 or style.blur:
+            # CSS has no blur and only one shadow: an effect chain in the FXML instead
+            self.effects[node.id] = self.effect_chain(style)
+        elif style.shadows:
             shadow = style.shadows[0]
             kind = "innershadow" if shadow.inner else "dropshadow"
             props.append(
@@ -826,12 +1051,63 @@ class _ScreenWriter:
                     f"{fmt(shadow.offset_x)}, {fmt(shadow.offset_y)})",
                 )
             )
-            if shadow.spread:
-                self.note("gölge yayılımı (spread) yaklaşık", 6, path)
-        if style.blur:
-            self.note("katman bulanıklığı çizilmedi", 6, path)
         if style.blend_mode in BLEND:
             props.append(("-fx-blend-mode", BLEND[style.blend_mode]))
+
+    def effect_chain(self, style: ir.Style) -> str:
+        """`<effect>` for several shadows and a layer blur: each shadow draws the node with
+        its shadow, a Blend stacks them (first on top), the blur takes the whole result."""
+
+        def shadow_xml(shadow: ir.Shadow, pad: str) -> str:
+            tag = self.use(
+                "javafx.scene.effect.InnerShadow"
+                if shadow.inner
+                else "javafx.scene.effect.DropShadow"
+            )
+            attrs = [
+                ("blurType", "GAUSSIAN"),
+                ("color", color_css(shadow.color)),
+                ("radius", fmt(min(shadow.blur, 127))),
+                ("offsetX", fmt(shadow.offset_x)),
+                ("offsetY", fmt(shadow.offset_y)),
+            ]
+            return f"{pad}<{tag}" + "".join(f" {k}={quoteattr(v)}" for k, v in attrs) + "/>"
+
+        def stack(shadows: tuple[ir.Shadow, ...], pad: str) -> str:
+            if len(shadows) == 1:
+                return shadow_xml(shadows[0], pad)
+            blend = self.use("javafx.scene.effect.Blend")
+            return "\n".join(
+                [
+                    f"{pad}<{blend}>",
+                    f"{pad}    <topInput>",
+                    shadow_xml(shadows[0], pad + "        "),
+                    f"{pad}    </topInput>",
+                    f"{pad}    <bottomInput>",
+                    stack(shadows[1:], pad + "        "),
+                    f"{pad}    </bottomInput>",
+                    f"{pad}</{blend}>",
+                ]
+            )
+
+        if not style.blur:
+            return "\n".join(["<effect>", stack(style.shadows, "    "), "</effect>"])
+        blur = self.use("javafx.scene.effect.GaussianBlur")
+        # Penpot blurs with a deviation of half its value; JavaFX's radius is about 3 deviations
+        radius = fmt(min(63.0, 1.5 * style.blur))
+        if not style.shadows:
+            return f'<effect>\n    <{blur} radius="{radius}"/>\n</effect>'
+        return "\n".join(
+            [
+                "<effect>",
+                f'    <{blur} radius="{radius}">',
+                "        <input>",
+                stack(style.shadows, "            "),
+                "        </input>",
+                f"    </{blur}>",
+                "</effect>",
+            ]
+        )
 
     def box_style(self, node: ir.Node, path: str) -> str:
         cls = self.style_class(node)
@@ -848,30 +1124,40 @@ class _ScreenWriter:
         run = runs[0]
         styles = {(r.font_family, r.font_size, r.font_weight, r.italic, r.color) for r in runs}
         if len(styles) > 1:
-            self.note("karışık stilli metin ilk stille çizildi", 6, path)
-        props = [
-            ("-fx-font-family", f'"{run.font_family}"'),
-            ("-fx-font-size", f"{fmt(run.font_size)}px"),
-            ("-fx-font-weight", str(run.font_weight)),
-        ]
-        if run.italic:
-            props.append(("-fx-font-style", "italic"))
+            self.note("karışık stilli metin ilk stille çizildi", 0, path)
+        props = [("-fx-font-size", f"{fmt(run.font_size)}px"), *self.font_face(run)]
         if run.color is not None:
             props.append(("-fx-text-fill", color_css(run.color)))
         if run.underline:
             props.append(("-fx-underline", "true"))
-        if run.strikethrough:
-            self.note("üstü çizili metin", 6, path)
-        if run.text_transform not in ("none", ""):
-            self.note("büyük/küçük harf dönüşümü (text-transform)", 6, path)
-        if run.line_height is not None and abs(run.line_height - 1.2) > 0.05:
-            self.note("satır yüksekliği", 6, path)
+        if run.letter_spacing:
+            self.note("harf aralığı çizilmedi", 0, path)
         align = text.paragraphs[0].align
         props.append(("-fx-text-alignment", {"justify": "justify"}.get(align, align)))
         return props
 
+    def font_face(self, run: ir.TextRun) -> list[tuple[str, str]]:
+        """SPEC 5.2: the family a bundled file declares; JavaFX matches only Regular / Bold
+        within one family, so a Medium file is reached by its own family name."""
+        use = self.design.font(run.font_family, run.font_weight, run.italic)
+        if use is None or use.file_name is None:
+            props = [
+                ("-fx-font-family", f'"{run.font_family}"'),
+                ("-fx-font-weight", str(run.font_weight)),
+            ]
+            return props + ([("-fx-font-style", "italic")] if run.italic else [])
+        props = [
+            ("-fx-font-family", f'"{use.css_family}"'),
+            ("-fx-font-weight", "bold" if use.css_bold else "normal"),
+        ]
+        return props + ([("-fx-font-style", "italic")] if use.css_italic else [])
+
     def text_style(self, node: ir.Node, text_node: ir.Node, path: str) -> str:
         cls = self.style_class(node)
+        runs = [r for p in text_node.text.paragraphs for r in p.runs] if text_node.text else []
+        if runs and runs[0].strikethrough:
+            # Labeled has no strikethrough; its inner Text node has
+            self.rules.append((f".{cls} .text", [("-fx-strikethrough", "true")]))
         props = self.box_props(node, path) + self.font_props(text_node, path)
         if text_node.text is not None:
             vertical = text_node.text.vertical_align
@@ -947,6 +1233,9 @@ class _ScreenWriter:
             "",
         ]
         for selector, props in self.rules:
+            unknown = sorted({k for k, _ in props if not css_property_known(k)})
+            if unknown:  # a generator bug: JavaFX would ignore them without a word
+                raise ValueError(f"unknown JavaFX CSS properties in {selector}: {unknown}")
             lines.append(f"{selector} {{")
             lines.extend(f"    {k}: {v};" for k, v in props)
             lines.append("}")
@@ -1019,6 +1308,45 @@ def _overflows(node: ir.Node) -> bool:
     )
 
 
+def _run_style(run: ir.TextRun) -> tuple[object, ...]:
+    return (
+        run.font_family,
+        run.font_size,
+        run.font_weight,
+        run.italic,
+        run.color,
+        run.underline,
+        run.strikethrough,
+    )
+
+
+def _mixed(text: ir.Text) -> bool:
+    return len({_run_style(r) for p in text.paragraphs for r in p.runs}) > 1
+
+
+def _line_height(text: ir.Text) -> float:
+    """Penpot's line height multiplier; 1.2 when the design leaves it unset."""
+    heights = [r.line_height for p in text.paragraphs for r in p.runs if r.line_height]
+    return heights[0] if heights else 1.2
+
+
+def _transform(text: str, mode: str) -> str:
+    """CSS text-transform as the browser draws it for Penpot (lang en: i -> I)."""
+    if mode == "uppercase":
+        return text.upper()
+    if mode == "lowercase":
+        return text.lower()
+    if mode == "capitalize":
+        return " ".join(w[:1].upper() + w[1:] for w in text.split(" "))
+    return text
+
+
+def _display_text(text: ir.Text) -> str:
+    return "\n".join(
+        "".join(_transform(r.text, r.text_transform) for r in p.runs) for p in text.paragraphs
+    )
+
+
 def _text_of(node: ir.Node) -> ir.Node | None:
     if node.text is not None:
         return node
@@ -1041,8 +1369,8 @@ def _css_pos(vertical: str, horizontal: str) -> str:
     return pos.lower().replace("_", "-")
 
 
-def render_screen(js: JScreen, controller: str) -> ScreenOutput:
-    writer = _ScreenWriter(js, controller)
+def render_screen(js: JScreen, controller: str, design: ir.Design) -> ScreenOutput:
+    writer = _ScreenWriter(js, controller, design)
     fxml = writer.document()
     return ScreenOutput(fxml, writer.css(), sorted(writer.messages.items()), writer.notes)
 

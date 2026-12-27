@@ -6,6 +6,7 @@ safe default: nothing is skipped silently (SPEC G9).
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable, Iterable
 from typing import Any, Final
@@ -145,9 +146,19 @@ def fill(raw: Any, prefix: str, penpot_file: PenpotFile, report: Report) -> ir.F
 
 def style(shape: Shape, penpot_file: PenpotFile, report: Report) -> ir.Style:
     # Penpot lists fills top-most first; IR keeps paint order (bottom first).
-    fills = [f for raw in shape.get("fills", []) if (f := fill(raw, "fill", penpot_file, report))]
+    # a group draws only its children: Penpot keeps fills set on a group for its editor
+    # (they are copied to the children) but never paints them
+    painted = shape.type != "group"
+    raw_fills = shape.get("fills", []) if painted else []
+    fills = [f for raw in raw_fills if (f := fill(raw, "fill", penpot_file, report))]
+    if shape.type == "image" and isinstance(shape.get("metadata"), dict):
+        # older files: an image shape (Penpot 2 turns them into rectangles with an image fill)
+        metadata = shape.get("metadata")
+        image = fill({"fillImage": metadata, "fillOpacity": 1}, "fill", penpot_file, report)
+        if image is not None:
+            fills.insert(0, image)
     strokes = []
-    for raw in shape.get("strokes", []):
+    for raw in shape.get("strokes", []) if painted else []:
         f = fill(raw, "stroke", penpot_file, report)
         if f is None or not isinstance(raw, dict):
             continue
@@ -159,6 +170,14 @@ def style(shape: Shape, penpot_file: PenpotFile, report: Report) -> ir.Style:
                     raw.get("strokeAlignment"), STROKE_ALIGN, "center", "strokeAlignment", report
                 ),
                 style=choice(raw.get("strokeStyle"), STROKE_STYLE, "solid", "strokeStyle", report),
+                cap=_cap(shape, raw, report),
+                join=choice(
+                    as_dict(shape.get("svgAttrs")).get("strokeLinejoin"),
+                    ("miter", "round", "bevel"),
+                    "miter",
+                    "strokeLinejoin",
+                    report,
+                ),
             )
         )
     shadows = []
@@ -408,43 +427,139 @@ def constraints(shape: Shape, report: Report) -> ir.Constraints:
     )
 
 
-def relative_rect(shape: Shape, parent: Shape | None) -> ir.Rect:
+def baked_rotation(shape: Shape) -> bool:
+    """Penpot stores a path's content already transformed (absolute, rotated points): the
+    node then takes the content's bounding box and no rotation of its own."""
+    return (
+        shape.type in ("path", "bool")
+        and bool(shape.get("content"))
+        and bool(num(shape.get("rotation")) % 360)
+    )
+
+
+def _box(shape: Shape) -> dict[str, float]:
+    if baked_rotation(shape):
+        points = [p for p in shape.get("points") or [] if isinstance(p, dict)]
+        if points:
+            xs = [num(p.get("x")) for p in points]
+            ys = [num(p.get("y")) for p in points]
+            return {
+                "x": min(xs),
+                "y": min(ys),
+                "width": max(xs) - min(xs),
+                "height": max(ys) - min(ys),
+            }
     r = shape.selrect
+    return {k: num(r[k]) for k in ("x", "y", "width", "height")}
+
+
+def relative_rect(shape: Shape, parent: Shape | None) -> ir.Rect:
+    r = _box(shape)
     if parent is None:
         return ir.Rect(0.0, 0.0, num(r["width"]), num(r["height"]))
-    p = parent.selrect
+    p = _box(parent)
     return ir.Rect(
         num(r["x"]) - num(p["x"]), num(r["y"]) - num(p["y"]), num(r["width"]), num(r["height"])
     )
 
 
+CAP_ENDS: Final = frozenset({"round", "square"})
+ARROWS: Final = frozenset({"line-arrow", "triangle-arrow"})
+MARKERS: Final = frozenset({"square-marker", "circle-marker", "diamond-marker"})
+
+
+def _cap(shape: Shape, raw: dict[str, Any], report: Report) -> str:
+    ends = {raw.get("strokeCapStart"), raw.get("strokeCapEnd")} - {None}
+    for end in sorted(str(e) for e in ends - CAP_ENDS - ARROWS):
+        if end in MARKERS:
+            report("unsupported-stroke-cap", f"çizgi ucu {end} çizilmedi")
+        else:
+            report("value-unknown", f"tanınmayan çizgi ucu {end!r}")
+    caps = sorted(str(e) for e in ends & CAP_ENDS)
+    if caps:
+        if len(caps) > 1:
+            report("unsupported-stroke-cap", "iki uç farklı; JavaFX tek uç biçimi kullanır")
+        return caps[-1]  # square wins over round: both draw past the end
+    svg = as_dict(shape.get("svgAttrs")).get("strokeLinecap")
+    return svg if svg in CAP_ENDS else "butt"
+
+
+def fill_rule(shape: Shape) -> str:
+    rule = as_dict(shape.get("svgAttrs")).get("fillRule")
+    return "evenodd" if rule == "evenodd" else "nonzero"
+
+
+Point = tuple[float, float]
+
+
+def _arrow(tip: Point, toward: Point, width: float, closed: bool) -> list[Point]:
+    """Penpot's arrow marker (sized in stroke widths): two arms at about 31 degrees."""
+    dx, dy = tip[0] - toward[0], tip[1] - toward[1]
+    length = math.hypot(dx, dy)
+    if length < 1e-9:
+        return []
+    ux, uy = dx / length, dy / length
+    back, side = 2.5 * width, 1.5 * width
+    left = (tip[0] - ux * back - uy * side, tip[1] - uy * back + ux * side)
+    right = (tip[0] - ux * back + uy * side, tip[1] - uy * back - ux * side)
+    return [left, tip, right, left] if closed else [left, tip, right]
+
+
 def path_data(shape: Shape, report: Report) -> str | None:
     """SVG path data in the node's own coordinates (origin at its selrect corner)."""
     content = shape.get("content")
-    origin_x, origin_y = num(shape.selrect["x"]), num(shape.selrect["y"])
+    box = _box(shape)
+    origin_x, origin_y = box["x"], box["y"]
     parts: list[str] = []
 
     def point(x: Any, y: Any) -> str:
         return f"{fmt(num(x) - origin_x)},{fmt(num(y) - origin_y)}"
 
     if isinstance(content, list):
+        # first and last tangent of the outline, for arrow line ends
+        start: tuple[Point, Point] | None = None
+        end: tuple[Point, Point] | None = None
+        last: Point | None = None
         for segment in content:
             if not isinstance(segment, dict):
                 continue
             command = segment.get("command")
             params = as_dict(segment.get("params"))
+            here = (num(params.get("x")), num(params.get("y")))
             if command == "move-to":
                 parts.append(f"M{point(params.get('x'), params.get('y'))}")
-            elif command == "line-to":
-                parts.append(f"L{point(params.get('x'), params.get('y'))}")
-            elif command == "curve-to":
-                c1 = point(params.get("c1x"), params.get("c1y"))
-                c2 = point(params.get("c2x"), params.get("c2y"))
-                parts.append(f"C{c1} {c2} {point(params.get('x'), params.get('y'))}")
+                last = here
+            elif command in ("line-to", "curve-to"):
+                if command == "line-to":
+                    parts.append(f"L{point(params.get('x'), params.get('y'))}")
+                    first_control = last_control = last
+                else:
+                    c1 = point(params.get("c1x"), params.get("c1y"))
+                    c2 = point(params.get("c2x"), params.get("c2y"))
+                    parts.append(f"C{c1} {c2} {point(params.get('x'), params.get('y'))}")
+                    first_control = (num(params.get("c1x")), num(params.get("c1y")))
+                    last_control = (num(params.get("c2x")), num(params.get("c2y")))
+                if last is not None and first_control is not None and start is None:
+                    start = (last, first_control if first_control != last else here)
+                if last_control is not None:
+                    end = (here, last_control if last_control != here else last or here)
+                last = here
             elif command == "close-path":
                 parts.append("Z")
             else:
                 report("value-unknown", f"tanınmayan path komutu {command!r}")
+        strokes = [s for s in shape.get("strokes") or [] if isinstance(s, dict)]
+        for stroke in strokes[-1:]:
+            width = num(stroke.get("strokeWidth"), 1)
+            for key, tangent in (("strokeCapStart", start), ("strokeCapEnd", end)):
+                kind = stroke.get(key)
+                if kind not in ARROWS or tangent is None:
+                    continue
+                arm = _arrow(tangent[0], tangent[1], width, kind == "triangle-arrow")
+                if arm:
+                    parts.append("M" + " L".join(point(x, y) for x, y in arm))
+                if kind == "triangle-arrow":
+                    report("approximate-stroke-cap", "dolu ok başı çizgiyle çizildi")
         return "".join(parts) or None
     if isinstance(content, str):
         tokens = _PATH_TOKEN_RE.findall(content)

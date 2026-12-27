@@ -9,9 +9,10 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any, Final
 
-from penpot2fx import ir
+from penpot2fx import fonts, ir
 from penpot2fx.analyzer import convert
 from penpot2fx.config import ActionConfig, Config, ConfigFile, ScreenConfig
 from penpot2fx.diagnostics import Diagnostics
@@ -27,6 +28,7 @@ from penpot2fx.naming import (
     Role,
     parse_name,
 )
+from penpot2fx.reader import read_objects
 from penpot2fx.tokens import TokenLibrary
 
 NAVIGATION_ACTIONS: Final = frozenset(
@@ -429,7 +431,10 @@ class _Analyzer:
             constraints=convert.constraints(shape, report),
             text=convert.text(shape, report) if shape.type == "text" else None,
             path=convert.path_data(shape, report) if shape.type in ("path", "bool") else None,
-            rotation=convert.num(shape.get("rotation")),
+            bool_op=_bool_op(shape, report) if shape.type == "bool" else None,
+            mask=bool(shape.get("maskedGroup")) and bool(children),
+            fill_rule=convert.fill_rule(shape),
+            rotation=0.0 if convert.baked_rotation(shape) else convert.num(shape.get("rotation")),
             component=str(component.get("name")) if component else None,
             variant=variant,
             children=children,
@@ -439,23 +444,10 @@ class _Analyzer:
         return node
 
     def _check_unsupported(self, page: Page, shape: Shape, report: convert.Report) -> None:
-        if shape.get("maskedGroup"):
-            report(
-                "unsupported-mask",
-                "maske JavaFX'e çevrilmiyor; yedek görsel ya da yer tutucu kullanılacak",
-            )
         if shape.type == "svg-raw":
             report(
                 "unsupported-svg-raw",
                 "ham SVG çevrilmiyor; yedek görsel ya da yer tutucu kullanılacak",
-            )
-        visible_shadows = [
-            s for s in shape.get("shadow", []) if isinstance(s, dict) and not s.get("hidden")
-        ]
-        if len(visible_shadows) > 1:
-            report(
-                "unsupported-multi-shadow",
-                f"{len(visible_shadows)} gölge var; yalnızca biri birebir çevrilir",
             )
         if shape.get("blendMode") in convert.UNSUPPORTED_BLEND:
             report(
@@ -893,6 +885,121 @@ class _Analyzer:
                     put(kebab_case(name, fallback="color"), c)
         return tuple(out.items())
 
+    def _font_folders(self) -> list[tuple[Path, tuple[str | int, ...]]]:
+        """`fonts:` folders of p2fx.yaml and, when present, `fonts/` beside it."""
+        base = self.config_file.path.parent if self.config_file.path else None
+        if base is None:
+            return []
+        folders: list[tuple[Path, tuple[str | int, ...]]] = []
+        for family, folder in sorted(self.config.fonts.items()):
+            path = (base / folder).resolve()
+            if not path.is_dir():
+                self.diagnostics.warn(
+                    "font-folder",
+                    f"'{family}' için yazı tipi klasörü yok: {folder}",
+                    self.config_file.where("fonts", family),
+                )
+            folders.append((path, ("fonts", family)))
+        default = (base / "fonts").resolve()
+        if default.is_dir() and all(f != default for f, _ in folders):
+            folders.append((default, ()))
+        return folders
+
+    def _fonts(
+        self, screens: list[ir.Screen]
+    ) -> tuple[tuple[ir.FontUse, ...], tuple[ir.FontFile, ...]]:
+        """SPEC 5.2: each designed (family, weight, slant) mapped to a font file, if any."""
+        faces: list[fonts.FontFace] = []
+        data: dict[str, bytes] = {}
+        for folder, _where in self._font_folders():
+            for name, content in fonts.scan(folder):
+                if name in data:
+                    continue  # the same file name in two folders: the first wins
+                face = fonts.read_face(content, name)
+                if face is None:
+                    self.diagnostics.warn(
+                        "font-unreadable", f"yazı tipi dosyası okunamadı: {folder / name}"
+                    )
+                    continue
+                faces.append(face)
+                data[name] = content
+        uses: list[ir.FontUse] = []
+        missing: dict[str, list[str]] = {}
+        variable: set[str] = set()
+        for family, weight, italic in used_fonts(screens):
+            face = fonts.match(faces, family, weight, italic)
+            if face is None:
+                missing.setdefault(family, []).append(f"{weight}{' italik' if italic else ''}")
+                uses.append(ir.FontUse(family, weight, italic, family, weight >= 600, italic))
+                continue
+            if face.variable:
+                variable.add(face.file_name)
+            if face.weight != weight or face.italic != italic:
+                self.diagnostics.warn(
+                    "font-weight",
+                    f"'{family}' {weight}{' italik' if italic else ''} için dosya yok; "
+                    f"en yakını kullanıldı: {face.file_name} ({face.weight})",
+                )
+            uses.append(
+                ir.FontUse(
+                    family,
+                    weight,
+                    italic,
+                    face.family,
+                    face.css_bold,
+                    face.italic,
+                    face.file_name,
+                )
+            )
+        for family, weights in sorted(missing.items()):
+            # info, not a warning: the font may be installed on the target machine
+            self.diagnostics.info(
+                "font-missing",
+                f"'{family}' yazı tipi dosyası yok ({', '.join(weights)}); hedef makinede "
+                "kurulu değilse sistem yazı tipi kullanılır ve metin boyutları değişir",
+                hint=f"'{family}' TTF/OTF dosyalarını p2fx.yaml yanındaki fonts/ klasörüne "
+                f"koyun (ya da p2fx.yaml: fonts: {{ {family}: klasör/ }})",
+            )
+        for name in sorted(variable):
+            self.diagnostics.warn(
+                "font-variable",
+                f"{name} değişken yazı tipi; JavaFX yalnızca varsayılan ağırlığını çizer",
+                hint="ağırlık başına statik TTF dosyalarını kullanın",
+            )
+        used = {u.file_name for u in uses if u.file_name}
+        files = tuple(ir.FontFile(n, data[n]) for n in sorted(used))
+        return tuple(uses), files
+
+    def _images(self, screens: list[ir.Screen]) -> tuple[ir.ImageAsset, ...]:
+        """Images used by image fills: bundled when JavaFX can decode them (SPEC 5.2)."""
+        wanted: dict[str, str] = {}  # object id -> where it is used first
+        for screen in screens:
+            for node in screen.root.walk():
+                for paint in node.style.fills:
+                    if paint.image and paint.image not in wanted:
+                        wanted[paint.image] = f"{screen.name} / {node.name}"
+        data = read_objects(self.package, sorted(wanted))
+        assets = []
+        for object_id in sorted(wanted):
+            obj = self.package.objects.get(object_id)
+            kind = obj.content_type if obj else ""
+            extension = IMAGE_TYPES.get(kind)
+            if object_id not in data:
+                self.diagnostics.warn(
+                    "image-missing", "görsel pakette yok; yer tutucu çizilecek", wanted[object_id]
+                )
+            elif extension is None:
+                self.diagnostics.warn(
+                    "image-format",
+                    f"görsel biçimi JavaFX'te açılmıyor ({kind or 'bilinmiyor'}); yer tutucu "
+                    "çizilecek",
+                    wanted[object_id],
+                    hint="görseli Penpot'ta PNG ya da JPEG olarak yeniden yükleyin",
+                )
+            else:
+                assets.append(ir.ImageAsset(object_id, extension, data[object_id]))
+        return tuple(assets)
+
     def _start_screen(self, screens: list[ir.Screen]) -> str:
         start = self.config.project.startScreen
         if start is not None:
@@ -1066,8 +1173,10 @@ class _Analyzer:
             screens=tuple(screens),
             types=self._types(),
             colors=self._colors(),
-            fonts=_fonts(screens),
-            font_dirs=tuple(sorted(self.config.fonts.items())),
+        )
+        font_uses, font_files = self._fonts(screens)
+        design = replace(
+            design, fonts=font_uses, font_files=font_files, images=self._images(screens)
         )
         return Analysis(
             self.package,
@@ -1113,15 +1222,28 @@ def _data_field(spec: ir.FieldSpec) -> ir.DataField:
     )
 
 
-def _fonts(screens: list[ir.Screen]) -> tuple[tuple[str, tuple[int, ...]], ...]:
-    fonts: dict[str, set[int]] = defaultdict(set)
+IMAGE_TYPES: Final = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/gif": "gif",
+    "image/bmp": "bmp",
+}
+BOOL_OPS: Final = frozenset({"union", "difference", "intersection", "exclude"})
+
+
+def _bool_op(shape: Shape, report: convert.Report) -> str:
+    return convert.choice(shape.get("boolType"), BOOL_OPS, "union", "boolType", report)
+
+
+def used_fonts(screens: list[ir.Screen]) -> list[tuple[str, int, bool]]:
+    used: set[tuple[str, int, bool]] = set()
     for screen in screens:
         for node in screen.root.walk():
             if node.text:
                 for paragraph in node.text.paragraphs:
                     for run in paragraph.runs:
-                        fonts[run.font_family].add(run.font_weight)
-    return tuple((family, tuple(sorted(weights))) for family, weights in sorted(fonts.items()))
+                        used.add((run.font_family, run.font_weight, run.italic))
+    return sorted(used)
 
 
 def screen_summary(analysis: Analysis) -> list[dict[str, Any]]:

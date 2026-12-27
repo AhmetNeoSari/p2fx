@@ -1,0 +1,43 @@
+// {{ note }}
+package {{ p.frontend }};
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.System.Logger.Level;
+import javafx.scene.text.Font;
+
+/**
+ * Loads the design's font files bundled from the {@code fonts/} folder (SPEC 5.2). A font
+ * that cannot be loaded is logged; the text then falls back to the system font.
+ */
+public final class Fonts {
+    private static final String[] FILES = {
+{% for f in p.design.font_files %}
+        {{ f.file_name|jstr }},
+{% endfor %}
+    };
+    private static boolean loaded;
+
+    private Fonts() {
+    }
+
+    public static synchronized void load() {
+        if (loaded) {
+            return;
+        }
+        loaded = true;
+        for (String file : FILES) {
+            try (InputStream in = Fonts.class.getResourceAsStream("fonts/" + file)) {
+                if (in == null || Font.loadFont(in, 12) == null) {
+                    warn(file, null);
+                }
+            } catch (IOException e) {
+                warn(file, e);
+            }
+        }
+    }
+
+    private static void warn(String file, Exception cause) {
+        System.getLogger(Fonts.class.getName()).log(Level.WARNING, "Font not loaded: " + file, cause);
+    }
+}

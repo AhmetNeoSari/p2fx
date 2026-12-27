@@ -116,6 +116,9 @@ class _Generator:
     def add_text(self, path: str, content: str, owner: Owner = Owner.GENERATED) -> None:
         self.files.append(OutputFile(path, content, owner))
 
+    def add_bytes(self, path: str, data: bytes) -> None:
+        self.files.append(OutputFile(path, data, Owner.GENERATED))
+
     # -- project -------------------------------------------------------------------------
 
     def run(self) -> list[OutputFile]:
@@ -237,6 +240,8 @@ class _Generator:
             "Coalescer",
             "ViewSupport",
             "ConstraintPane",
+            "BoolShape",
+            "Fonts",
             "LoadedView",
             "ViewFactory",
             "FxNavigator",
@@ -245,6 +250,13 @@ class _Generator:
         for s in p.screens:
             self.screen(s)
         self.add_text(_resource_path(p.frontend, "tokens.css", "frontend"), self.tokens_css())
+        for image in p.design.images:
+            name = f"images/{image.object_id}.{image.extension}"
+            self.add_bytes(_resource_path(p.frontend, name, "frontend"), image.data)
+        for font in p.design.font_files:
+            self.add_bytes(
+                _resource_path(p.frontend, f"fonts/{font.file_name}", "frontend"), font.data
+            )
         self.add_text(
             _resource_path(p.frontend, "messages.properties", "frontend"), self.messages_file()
         )
@@ -256,7 +268,7 @@ class _Generator:
         )
 
     def screen(self, s: JScreen) -> None:
-        output = fxml.render_screen(s, f"{s.frontend_package}.{s.view}")
+        output = fxml.render_screen(s, f"{s.frontend_package}.{s.view}", self.p.design)
         self.add_text(_resource_path(s.frontend_package, s.fxml, "frontend"), output.fxml)
         self.add_text(
             _resource_path(s.frontend_package, f"{s.css_name}.css", "frontend"), output.css

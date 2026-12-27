@@ -85,8 +85,11 @@ def test_foreign_folder_is_refused_but_p2fx_yaml_alone_is_fine(tmp_path: Path) -
     fresh = tmp_path / "fresh"
     fresh.mkdir()
     (fresh / "p2fx.yaml").write_text("screens: {}\n")
+    (fresh / "fonts").mkdir()  # the default font folder beside p2fx.yaml
+    (fresh / "fonts" / "A.ttf").write_bytes(b"font")
     _write(fresh, _files())
     assert (fresh / "p2fx.yaml").read_text() == "screens: {}\n"
+    assert (fresh / "fonts" / "A.ttf").read_bytes() == b"font"
 
 
 def test_paths_may_not_leave_the_project(tmp_path: Path) -> None:

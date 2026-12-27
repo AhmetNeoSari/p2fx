@@ -3,6 +3,7 @@ package {{ p.frontend }};
 
 import javafx.scene.Node;
 import javafx.scene.layout.Pane;
+import javafx.scene.transform.Scale;
 
 /**
  * A board without layout: children keep the Penpot constraints when the board is resized
@@ -13,6 +14,7 @@ public class ConstraintPane extends Pane {
     private static final String FRAME = "p2fx-constraint-frame";
     private static final String HORIZONTAL = "p2fx-constraint-horizontal";
     private static final String VERTICAL = "p2fx-constraint-vertical";
+    private static final String SCALE = "p2fx-constraint-scale";
 
     private double designWidth;
     private double designHeight;
@@ -110,11 +112,26 @@ public class ConstraintPane extends Pane {
             if (child.isResizable()) {
                 child.resizeRelocate(snapPositionX(x[0]), snapPositionY(y[0]), x[1], y[1]);
             } else {
-                // vector shapes keep their size; their path starts at the node origin
+                // a vector shape's path starts at the node origin; stretched, it scales from there
                 child.setLayoutX(x[0]);
                 child.setLayoutY(y[0]);
+                scale(child, box[2] > 0 ? x[1] / box[2] : 1, box[3] > 0 ? y[1] / box[3] : 1);
             }
         }
+    }
+
+    private static void scale(Node child, double sx, double sy) {
+        Scale scale = (Scale) child.getProperties().get(SCALE);
+        if (scale == null) {
+            if (sx == 1 && sy == 1) {
+                return;
+            }
+            scale = new Scale(1, 1, 0, 0);
+            child.getProperties().put(SCALE, scale);
+            child.getTransforms().add(scale);
+        }
+        scale.setX(sx);
+        scale.setY(sy);
     }
 
     @Override
@@ -133,7 +150,7 @@ public class ConstraintPane extends Pane {
         for (Node child : getManagedChildren()) {
             double[] box = frame(child);
             if (box != null) {
-                double least = child.isResizable() ? child.minWidth(-1) : box[2];
+                double least = child.isResizable() ? child.minWidth(-1) : rigid(getHorizontal(child), box[2]);
                 min = Math.max(min, minExtent(getHorizontal(child), box[0], box[2], least, designWidth));
             }
         }
@@ -146,7 +163,7 @@ public class ConstraintPane extends Pane {
         for (Node child : getManagedChildren()) {
             double[] box = frame(child);
             if (box != null) {
-                double least = child.isResizable() ? child.minHeight(-1) : box[3];
+                double least = child.isResizable() ? child.minHeight(-1) : rigid(getVertical(child), box[3]);
                 min = Math.max(min, minExtent(getVertical(child), box[1], box[3], least, designHeight));
             }
         }
@@ -157,6 +174,18 @@ public class ConstraintPane extends Pane {
      * Smallest board size on one axis that keeps the child inside; {@code least} is the
      * child's own minimum size, which bounds a child that stretches with the board.
      */
+    // a vector shape on a stretching constraint scales, so it can shrink to nothing
+    private static double rigid(String constraint, double size) {
+        switch (constraint) {
+            case "leftright":
+            case "topbottom":
+            case "scale":
+                return 0;
+            default:
+                return size;
+        }
+    }
+
     static double minExtent(String constraint, double start, double size, double least, double design) {
         double after = design - start - size;
         switch (constraint) {

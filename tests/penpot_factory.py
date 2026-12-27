@@ -1384,6 +1384,46 @@ def build_layout_lab(builder: DesignBuilder | None = None) -> tuple[DesignBuilde
         constraintsH="scale",
         constraintsV="bottom",
     )
+    # Stage 6: two shadows and a layer blur make an FXML effect chain JavaFX must load
+    shadows = [
+        {"style": "drop-shadow", "offsetX": o, "offsetY": o, "blur": 4, "spread": 0,
+         "hidden": False, "color": {"color": "#000000", "opacity": 0.4}}
+        for o in (2, 4)
+    ]  # fmt: skip
+    ids["glow"] = b.add(
+        page,
+        "rect",
+        "glow",
+        root,
+        x=500,
+        y=350,
+        w=20,
+        h=20,
+        fills=dark,
+        constraintsH="right",
+        constraintsV="bottom",
+        shadow=shadows,
+        blur={"type": "layer-blur", "value": 2, "hidden": False},
+    )
+    # a vector shape that stretches with the board (scale constraint): JavaFX scales it
+    wave = [
+        {"command": "move-to", "params": {"x": 100, "y": 300}},
+        {"command": "line-to", "params": {"x": 200, "y": 320}},
+    ]
+    ids["wave"] = b.add(
+        page,
+        "path",
+        "wave",
+        root,
+        x=100,
+        y=300,
+        w=100,
+        h=20,
+        content=wave,
+        fills=dark,
+        constraintsH="scale",
+        constraintsV="top",
+    )
     return b, ids
 
 
