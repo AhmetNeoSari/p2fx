@@ -29,4 +29,9 @@ durum: aktif
 
   Satış panosunda piksel farkı %1,5, eşik %3. 263 test. Kararlar → [[ADR-011 Stil eşlemesi]], öğrenilenler → [[JavaFX stil davranışı]].
 - WebP görseller JavaFX'te açılmıyor; çözüm için kullanıcıya soru → [[Kullanıcıdan Beklenenler]] #8.
+- Kullanıcı "devam" dedi (WebP sorusu cevapsız; yer tutucu sürüyor). [[Stage 07 - Kontroller]] bitti (`stage-7`):
+  - varyant kardeşlerinden durum kuralları (Türkçe adlar dahil), kenar kalınlığı telafisi, odak halkası;
+  - simgeli butonlar `graphic` oldu; Tab sırası okuma sırası, çizim sırası `viewOrder` ile korunuyor;
+  - `.root` değişkenleri ScrollPane yüzünden hiç çözülmüyormuş, `.p2fx-screen`'e taşındı; `image` rolü FXML'de yüklenmiyormuş, düzeltildi.
 
+  Klavye ve durum renkleri çalışan uygulamada ölçülüyor. 280 test. Kararlar → [[ADR-012 Kontroller ve durumlar]].

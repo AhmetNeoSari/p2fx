@@ -24,9 +24,9 @@ env -u PYTHONPATH .venv/bin/pip install -r requirements-dev.txt
 env -u PYTHONPATH .venv/bin/pip install --no-build-isolation --no-deps -e .
 
 # Test, lint, tip denetimi
-env -u PYTHONPATH .venv/bin/pytest                    # ~80 sn; örnek dosyalar / JDK yoksa ilgili testler atlanır
+env -u PYTHONPATH .venv/bin/pytest                    # ~85 sn; örnek dosyalar / JDK yoksa ilgili testler atlanır
 env -u PYTHONPATH .venv/bin/pytest -m "not slow"      # ~7 sn; büyük örnekleri okumaz, Maven çalıştırmaz
-env -u PYTHONPATH .venv/bin/pytest -m java            # ~55 sn; üretilen projeyi mvn + JDK 11 ile derleyip sürer, yerleşimi ve görüntüyü ölçer
+env -u PYTHONPATH .venv/bin/pytest -m java            # ~65 sn; üretilen projeyi mvn + JDK 11 ile derleyip sürer, yerleşimi, görüntüyü, Tab sırasını ölçer
 # P2FX_TEST_FONTS=<klasör>: satış panosu testleri o klasördeki TTF'leri gömer (Poppins repoda yok)
 env -u PYTHONPATH .venv/bin/ruff check .
 env -u PYTHONPATH .venv/bin/ruff format --check .     # düzeltmek için: ruff format .
@@ -77,7 +77,7 @@ src/penpot2fx/             araç (Python 3.12, src düzeni)
   naming.py identifiers.py javatypes.py   rol:kimlik adları, Java adları, tip ifadeleri
   config.py sample_config.py              p2fx.yaml şeması (satır numaralı) ve örneği
   fonts.py                 TTF/OTF ad ve OS/2 tabloları, aile/ağırlık eşleştirme
-  analyzer/                model -> IR (core: anlam, convert: stil/yerleşim)
+  analyzer/                model -> IR (core: anlam, convert: stil/yerleşim, states: varyant durumları)
   ir.py                    generator'ların gördüğü tek veri
   lint.py rules.py         `p2fx lint`, `p2fx rules`
   generators/              IR -> dosyalar (javamodel, fxml, project, report)
@@ -86,7 +86,7 @@ src/penpot2fx/             araç (Python 3.12, src düzeni)
   regen.py                 yeniden üretim: kaybolan adlar, silinenler, sahipsiz dosyalar
 tests/                     pytest; conftest.py örnek dosya fixture'ı
   penpot_factory.py        1/2/3 düzeninde .penpot yazan yardımcı (Penpot yazıcısının taklidi)
-  java/                    üretilen uygulamayı süren Java programları (Fx, LoginCheck, LayoutDump, ImageDiff, ...)
+  java/                    üretilen uygulamayı süren Java programları (Fx, LoginCheck, LayoutDump, ImageDiff, ControlsCheck, ...)
   layout_check.py          LayoutDump çıktısını tasarımdaki kutularla karşılaştırma, board resmi
 samples/public/            açık örnek .penpot dosyaları (git'e girmez, yoksa testler atlanır)
 samples/private/           kullanıcının dosyaları: gizli, içeriğini vault'a/teste kopyalama

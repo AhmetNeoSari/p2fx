@@ -36,3 +36,14 @@ Stage 6'da JavaFX 17 ve JDK 11 üzerinde denenerek öğrenilenler.
 - `Scale` dönüşümü çizgi kalınlığını da ölçekliyor. Penpot path noktalarını dönüştürüyor, kalınlığı korunuyor.
 - `GaussianBlur.radius` en çok 63, `DropShadow.radius` en çok 127.
 - `node.localToScene(node.getLayoutBounds())` dönüşümleri içeriyor, efektleri içermiyor. Yerleşim ölçümü efektlerden etkilenmiyor.
+
+## Kontroller (Stage 7)
+- Tab sırası alt düğüm sırasıdır (`TraversalEngine`, varsayılan politika). `viewOrder` yalnızca çizim ve tıklama sırasını değiştiriyor, Tab sırasını değiştirmiyor. İkisi bu sayede ayrılabiliyor.
+- `ScrollPane` varsayılan olarak odak alıyor: ekranı sarınca ilk Tab ona gidiyordu.
+- `TextArea` Tab'ı karakter olarak yazıyor, Ctrl+Tab ile geçiyor. Olay süzgecinde Tab'ı tüketip Ctrl'li bir `KEY_PRESSED` olayı göndermek geçişi sağlıyor.
+- `ScrollPane` sahne köküyse ekranın stil dosyaları ekranın FXML köküne bağlı, `.root` kuralı bu dosyalarda **hiçbir düğüme** uymuyor. Orada tanımlanan değişken (`-p2fx-focus-color`) çözülmüyor ve `ClassCastException: String cannot be cast to Paint` uyarısı veriyor.
+- Kenarlık kalınlığı içeriği içeri itiyor (Region insets = kenar + dolgu). Penpot'un iç çizgisi itmiyor. Durumda kenar kalınlığı değişince dolgu farkla telafi edilmeli.
+- Modena pasif kontrolü `-fx-opacity: 0.4` ile soluklaştırıyor. Tasarlanmış pasif durumda `-fx-opacity: 1` yazılmalı.
+- `CheckBox`/`RadioButton` kutuyu metnin solunda kendi çiziyor. Dolgu kutu + metin bloğunun çevresine uygulanıyor.
+- `ImageView` `javafx.scene.image` paketinde ve Region değil: `prefWidth` gibi özellikler FXML yüklemesini düşürüyor; boyut `fitWidth/fitHeight`.
+- `pseudoClassStateChanged` + `applyCss()` ile durum renkleri pencere göstermeden ölçülebiliyor (`tests/java/ControlsCheck.java`). Tab da `KeyEvent` gönderilerek sürülebiliyor.
