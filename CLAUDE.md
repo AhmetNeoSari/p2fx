@@ -24,9 +24,9 @@ env -u PYTHONPATH .venv/bin/pip install -r requirements-dev.txt
 env -u PYTHONPATH .venv/bin/pip install --no-build-isolation --no-deps -e .
 
 # Test, lint, tip denetimi
-env -u PYTHONPATH .venv/bin/pytest                    # ~40 sn; örnek dosyalar / JDK yoksa ilgili testler atlanır
+env -u PYTHONPATH .venv/bin/pytest                    # ~50 sn; örnek dosyalar / JDK yoksa ilgili testler atlanır
 env -u PYTHONPATH .venv/bin/pytest -m "not slow"      # ~4 sn; büyük örnekleri okumaz, Maven çalıştırmaz
-env -u PYTHONPATH .venv/bin/pytest -m java            # ~25 sn; üretilen projeyi mvn + JDK 11 ile derleyip sürer
+env -u PYTHONPATH .venv/bin/pytest -m java            # ~40 sn; üretilen projeyi mvn + JDK 11 ile derleyip sürer
 env -u PYTHONPATH .venv/bin/ruff check .
 env -u PYTHONPATH .venv/bin/ruff format --check .     # düzeltmek için: ruff format .
 env -u PYTHONPATH .venv/bin/mypy                      # strict, src + tests
@@ -47,6 +47,7 @@ mvn -version                                            # 3.9.9, ~/.local/bin/mv
 
 # Üret, derle, çalıştır (çıktıyı scratchpad'e ver; pencere açar, DISPLAY gerekir)
 env -u PYTHONPATH .venv/bin/p2fx generate tasarim.penpot --out /tmp/.../proje
+env -u PYTHONPATH .venv/bin/p2fx diff tasarim.penpot --out /tmp/.../proje --patch   # yazmaz
 (cd /tmp/.../proje && mvn -q package && java -jar app/target/myapp.jar)
 ```
 
@@ -80,6 +81,7 @@ src/penpot2fx/             araç (Python 3.12, src düzeni)
   generators/              IR -> dosyalar (javamodel, fxml, project, report)
   templates/               Jinja şablonları (contract, frontend, mock, backend, app, maven)
   writer.py                lock dosyası, bütün yazma, sahiplik
+  regen.py                 yeniden üretim: kaybolan adlar, silinenler, sahipsiz dosyalar
 tests/                     pytest; conftest.py örnek dosya fixture'ı
   penpot_factory.py        1/2/3 düzeninde .penpot yazan yardımcı (Penpot yazıcısının taklidi)
   java/                    üretilen uygulamayı süren Java programları (Fx, LoginCheck, ...)

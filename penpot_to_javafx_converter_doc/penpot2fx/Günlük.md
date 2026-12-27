@@ -20,4 +20,5 @@ durum: aktif
 - Kullanıcı Stage 2 sonundaki adları "devam" ile kabul etti (`pressPump()`, `requestValve(value)`, `onPump(...)`, `onPressure(double)`).
 - [[Stage 03 - İnce Dilim]] bitti (`stage-3`): `p2fx generate`, beş modüllü proje, lock ve bütün yazma, rapor, Java harness. Ek B 1-5 ve ControlPanel davranışı çalıştırılarak gösterildi; Maven 3.5.4 / 3.6.3 / 3.9.9 ve JDK 11 / 21 ile derlendi. 218 test. Kararlar → [[ADR-008 Üretilen proje düzeni ve sahiplik]].
 - Satış panosu örneği gerçek tasarım denemesi olarak üretildi, derlendi, açıldı. Penpot şekil kimliklerinin sayfa içinde benzersiz olduğu bu sırada ortaya çıktı → [[Penpot dosya formatı]].
+- Kullanıcı "devam" dedi. [[Stage 04 - Yeniden Üretim]] bitti (`stage-4`): adlandırma sabitleme ve `--accept-renames`, yaml takma adları, kaybolan adların `dosya:satır` raporu, silinen öğe/ekran, sahipsiz dosyalar, `p2fx diff`. SPEC 6'nın her durumu testli; 230 test. Kararlar → [[ADR-009 Yeniden üretim ve yeniden adlandırma]].
 
