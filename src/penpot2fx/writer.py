@@ -79,8 +79,14 @@ def _target(out: Path, relative: str) -> Path:
 
 
 def plan(
-    out: Path, files: list[OutputFile], ids: dict[str, str], *, force: bool = False
+    out: Path,
+    files: list[OutputFile],
+    ids: dict[str, str],
+    *,
+    force: bool = False,
+    extra: dict[str, list[str]] | None = None,
 ) -> WritePlan:
+    """`extra` adds sorted lists to the lock (names, user_files, vanished: see regen)."""
     result = WritePlan(out)
     if out.exists() and not out.is_dir():
         raise WriteError(f"çıktı yolu bir klasör değil: {out}")
@@ -130,6 +136,7 @@ def plan(
         "generator": f"penpot2fx {__version__}",
         "files": dict(sorted(new_hashes.items())),
         "ids": dict(sorted(ids.items())),
+        **{key: sorted(value) for key, value in sorted((extra or {}).items())},
     }
     return result
 
@@ -147,6 +154,15 @@ def apply(result: WritePlan) -> None:
             f"{listing}\nDeğişikliği elle yazılan dosyaya taşıyın ya da --force ile ezin."
         )
     out = result.out
+    lock_target = out / LOCK
+    new_lock = lock_bytes(result.lock)
+    if (
+        not result.write
+        and not result.delete
+        and lock_target.is_file()
+        and lock_target.read_bytes() == new_lock
+    ):
+        return  # nothing changed: not even a timestamp moves
     out.mkdir(parents=True, exist_ok=True)
     tmp = out / TMP
     if tmp.exists():
@@ -161,7 +177,7 @@ def apply(result: WritePlan) -> None:
         entries.append((staged, out / item.path))
     lock_staged = staged_root / LOCK
     lock_staged.parent.mkdir(parents=True, exist_ok=True)
-    lock_staged.write_bytes(lock_bytes(result.lock))
+    lock_staged.write_bytes(new_lock)
     entries.append((lock_staged, out / LOCK))
 
     done: list[tuple[Path, Path | None]] = []  # (target, backup or None if it was new)

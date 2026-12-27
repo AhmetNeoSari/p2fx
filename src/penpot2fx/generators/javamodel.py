@@ -751,3 +751,43 @@ def build(design: ir.Design, diagnostics: Diagnostics) -> JProject:
         screens=screens,
         types=types,
     )
+
+
+def exported_names(js: JScreen) -> set[str]:
+    """Generated identifiers of a screen that hand-written code may use.
+
+    SPEC 6: when one disappears, the report lists the hand-written lines that use it.
+    """
+    names = {
+        js.api,
+        f"{js.view_model}Base",
+        f"{js.view}Base",
+        js.backend_method,
+        js.constant,
+        f"Mock{js.name}Api",
+    }
+    if js.listener:
+        names.add(js.listener)
+    names.update(e.name for e in js.enums)
+    for data in [*js.data_classes, *([js.load] if js.load else [])]:
+        names.add(data.name)
+        names.update(f.getter for f in data.fields)
+    for prop in js.properties:
+        names |= {prop.name, prop.accessor}
+        if prop.listener_method:
+            names.add(prop.listener_method)
+        if prop.stream:
+            names.add(prop.feed)
+    for action in js.actions:
+        names |= {action.method, action.can_hook}
+        if action.calls_backend:
+            names |= {
+                action.running,
+                f"{action.running}Property",
+                action.success_hook,
+                action.failure_hook,
+            }
+        elif action.kind is ir.ActionKind.LOCAL:
+            names.add(action.local_hook)
+    names.update(c.java_name for c in js.controls)
+    return names

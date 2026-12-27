@@ -8,7 +8,7 @@ from penpot2fx import ir
 from penpot2fx.diagnostics import Diagnostic, Diagnostics
 from penpot2fx.generators.files import OutputFile, Owner
 from penpot2fx.generators.fxml import Note
-from penpot2fx.generators.javamodel import GenerationError, JProject
+from penpot2fx.generators.javamodel import GenerationError, JProject, exported_names
 from penpot2fx.generators.project import generate
 from penpot2fx.generators.report import render_report
 
@@ -19,10 +19,20 @@ __all__ = ["REPORT", "GeneratedProject", "GenerationError", "OutputFile", "Owner
 
 @dataclass
 class GeneratedProject:
-    files: list[OutputFile]
+    files: list[OutputFile]  # without the report, see with_report
     notes: list[Note]
     java: JProject
-    ids: dict[str, str]  # "page id/shape id" -> Screen or Screen.javaName (renames, Stage 4)
+    ids: dict[str, str]  # "page id/shape id" -> Screen or Screen.javaName (SPEC 6)
+    names: set[str]  # generated identifiers hand-written code may use
+    user_files: set[str]  # paths of user-owned files the generator offers
+
+    def with_report(
+        self, findings: list[Diagnostic], file_name: str, regeneration: list[str]
+    ) -> list[OutputFile]:
+        report = render_report(self.java, findings, self.notes, file_name, regeneration)
+        return sorted(
+            [*self.files, OutputFile(REPORT, report, Owner.GENERATED)], key=lambda f: f.path
+        )
 
 
 def _ids(design: ir.Design) -> dict[str, str]:
@@ -36,11 +46,11 @@ def _ids(design: ir.Design) -> dict[str, str]:
     return ids
 
 
-def build_project(
-    design: ir.Design, diagnostics: Diagnostics, findings: list[Diagnostic], file_name: str
-) -> GeneratedProject:
-    """Every project file including the report; raises GenerationError on name clashes."""
+def build_project(design: ir.Design, diagnostics: Diagnostics) -> GeneratedProject:
+    """Every project file but the report; raises GenerationError on name clashes."""
     files, notes, java = generate(design, diagnostics)
-    report = render_report(java, findings, notes, file_name)
-    files = sorted([*files, OutputFile(REPORT, report, Owner.GENERATED)], key=lambda f: f.path)
-    return GeneratedProject(files, notes, java, _ids(design))
+    names: set[str] = set()
+    for screen in java.screens:
+        names |= exported_names(screen)
+    user_files = {f.path for f in files if f.owner is Owner.USER}
+    return GeneratedProject(files, notes, java, _ids(design), names, user_files)

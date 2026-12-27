@@ -32,7 +32,11 @@ def _grouped(items: list[Diagnostic], shown: int = 3) -> list[str]:
 
 
 def render_report(
-    project: JProject, diagnostics: list[Diagnostic], notes: list[Note], file_name: str
+    project: JProject,
+    diagnostics: list[Diagnostic],
+    notes: list[Note],
+    file_name: str,
+    regeneration: list[str] | None = None,
 ) -> str:
     design = project.design
     a = design.project.artifact_id
@@ -67,6 +71,10 @@ def render_report(
         lines.append(
             f"| {s.name} | {kind} | {s.screen.page} / {s.screen.board} | {fields} | {actions} |"
         )
+    if regeneration:
+        lines += ["", *regeneration]
+        if lines[-1] == "":
+            lines.pop()
     lines += ["", "## Backend sözleşmesi (`contract` modülü)", ""]
     lines.append(
         'Her metodun varsayılan gövdesi "henüz uygulanmadı" hatası döner. Gerçek uygulamayı '
