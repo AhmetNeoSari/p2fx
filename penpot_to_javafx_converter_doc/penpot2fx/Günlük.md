@@ -58,3 +58,11 @@ durum: aktif
 
   Satış panosu tek komutla %1,52 farkla geçiyor. 322 test. Kararlar → [[ADR-015 Doğrulama ve örnek testler]].
 - Kullanıcı HMI tasarımının eksiklerini ve gelecek tasarımlar için genel bir prompt istedi. `p2fx rules` metni genişletildi (28 madde): ekran kopyası ve durum board'u yasağı, include, combo `{options}`, `Checked` varyantı, tablo/liste çizimi, yerleşim, gezinme, desteklenmeyen stiller, son kontrol listesi. Her madde koddaki rol, bayrak ve varyant adlarıyla karşılaştırıldı.
+- Kullanıcı tasarımı güncelledi (`samples/Yeni_Dosya_1.penpot`, git'e girmedi) ve sıradaki adımı sordu. Araçta düzeltilenler:
+  - `{format=%.1f}` gibi biçimler alan tipini belirliyor (önceden ekran açılışta çöküyordu); tek değer taşımayan biçim hata;
+  - flex içindeki mutlak konumlu öğeler boyut alıyor ve doğru sırada çiziliyor; simge yönü çizimden;
+  - başlangıç ekranı artık diyalog seçilmiyor; mock tasarımda çizili durumla başlıyor;
+  - yeni uyarılar: `control-in-control`, `cells-without-row`, `state-content`; `p2fx rules` bunlara göre genişledi.
+
+  Geçici `overrides` ile 19 ekran derleniyor ve çiziliyor. Tasarımda 10 lint hatası kaldı → [[Kullanıcıdan Beklenenler]] #10, #11.
+- `test_data.py` içindeki iki yükleniyor testi önceki commit'te de ara sıra düşüyordu (mock 400 ms); testte gecikme 2 sn verildi.

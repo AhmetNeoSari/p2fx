@@ -68,3 +68,8 @@ Kullanıcının eklediği `samples/public/Yeni_Dosya.penpot` (denizcilik HMI ope
 - **Board resmi yok:** 48 `thumbnails` kaydının hepsi bileşen resmi (`tag: component`), ekranlarınki yok. Satış panosunda ekran resimleri vardı. Bu dosyada görsel karşılaştırma için referansı kullanıcı Penpot'tan dışa aktarmalı.
 - Katman adlarında `rol:kimlik` yok, ekranlar 1920x1080. 79 tıklanabilir öğe (`navigate`, `open-overlay`) rolsüz kalıyor. Hiçbir board'da flex/grid yok; ekranlar pencereyle büyümüyor.
 - Yazı tipleri IBM Plex Sans (3094 parça) ve IBM Plex Mono (418).
+
+## Yapay zekânın düzenlediği dosya (`Yeni_Dosya_1.penpot`)
+- Board'lara flex verilmiş, ama çocukların çoğu `layoutItemAbsolute`: akış sırası ve gap bir şey söylemez, konum yalnızca kutulardan okunur. Akış sırası çizim sırasının tersi olduğundan üst üste gelenler `viewOrder` ister.
+- Penpot bağlantısı olan her board'a akış (`flows`) açıyor, diyaloglara da; ilk akış başlangıç ekranı sayılamaz.
+- Sayfa arşiv için çoğaltılmış; `overrides` anahtarı sayfa adıyla yazılmalı (`Sayfa/id:...`).

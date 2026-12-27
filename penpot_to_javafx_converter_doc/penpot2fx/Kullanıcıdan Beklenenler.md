@@ -14,6 +14,8 @@ guncelleme: 2026-12-27
 | 6 | Ekran referans görselleri: Penpot'ta board'u PNG dışa aktarıp projede `reference/<Ekran>.png` ya da `reference/<Board adı>.png` | `p2fx verify` görsel karşılaştırması (SPEC 10.1) | Satış panosunda `.penpot` içindeki board resmi kullanılıyor (`p2fx verify tasarim.penpot --out ...`). **Yeni_Dosya (HMI) board resmi saklamıyor**, ekranlar referanssız çiziliyor | isteğe bağlı: araç hazır |
 | 8 | WebP görseller için karar: (a) görselleri Penpot'ta PNG/JPEG olarak yeniden yükleyin, ya da (b) araca Pillow eklensin (yeni bağımlılık, ~4,5 MB wheel), WebP üretim sırasında PNG'ye çevrilsin | JavaFX WebP açamıyor ([[JavaFX stil davranışı]]) | Gri yer tutucu, uyarı ve ipucu | açık |
 | 7 | İş makinesinde `gtk3` kurulu mu? | JavaFX GTK 3 ister (SPEC 9.1) | `setup_offline.sh` denetleyip söyler | Stage 11'de |
+| 10 | `Yeni_Dosya_1.penpot` tasarımında kalan 10 lint hatası ve tablo / iç içe kontrol uyarıları | Hata varken `generate` yazmıyor | `p2fx.yaml` `overrides` ile geçici adlar | açık |
+| 11 | Karar: `status` / `switch` varyantlarında duruma göre değişen yazı ve iç parçalar da çevrilsin mi? | Şimdi yalnızca zemin, kenarlık, yazı rengi değişiyor; `FAULT` hapı "ONLINE" yazmaya devam eder | `state-content` uyarısı ([[ADR-012 Kontroller ve durumlar]]) | açık |
 
 ## Kapananlar
 - ~~#9 Ayrı pencere isteyen diyaloglar~~ → var; `p2fx.yaml` `screens: <Dialog>: { window: modal | modeless }` eklendi ([[ADR-013 Gezinme overlay ve include]], 2026-12-27).
