@@ -47,3 +47,13 @@ Stage 6'da JavaFX 17 ve JDK 11 üzerinde denenerek öğrenilenler.
 - `CheckBox`/`RadioButton` kutuyu metnin solunda kendi çiziyor. Dolgu kutu + metin bloğunun çevresine uygulanıyor.
 - `ImageView` `javafx.scene.image` paketinde ve Region değil: `prefWidth` gibi özellikler FXML yüklemesini düşürüyor; boyut `fitWidth/fitHeight`.
 - `pseudoClassStateChanged` + `applyCss()` ile durum renkleri pencere göstermeden ölçülebiliyor (`tests/java/ControlsCheck.java`). Tab da `KeyEvent` gönderilerek sürülebiliyor.
+
+## Tablolar, listeler, combo'lar (Stage 9)
+- `TableView.CONSTRAINED_RESIZE_POLICY` ilk yerleşimde kolonların `prefWidth`'ini yok sayıyor, genişliği eşit bölüyor. Tasarım oranını korumak için politika kullanılmadı. Kolonlar her yerleşim geçişinden sonra (`needsLayoutProperty`) oranla ve tam piksele aşağı yuvarlanarak dağıtılıyor; yukarı yuvarlama 1px'lik yatay kaydırma çubuğu çıkarıyordu.
+- Dikey kaydırma çubuğu görünürken genişliği kolonlardan düşülmeli; yoksa yatay çubuk çıkıyor.
+- Kolon başlığındaki `Label` kendi tercih genişliğinde kalıp ortalanıyor; `-fx-alignment` tek başına işe yaramıyor. `.column-header .label { -fx-max-width: 100000 }` ve `.column-header { -fx-padding: 0 }` gerekiyor.
+- Başlık yüksekliği `.column-header { -fx-size: … }` ile, satır yüksekliği `-fx-cell-size` ile veriliyor. İkisi de Modena'ya özgü özellik; CSS izin listesine eklendi.
+- `ComboBox`'ın buton hücresi (`> .list-cell`) Modena'dan kendi dolgusunu alıyor; tasarımın dolgusu üstüne binince metin kırpılıyor.
+- 1px kenarlıklı tablo içerikten 2px yiyor. Tasarımdaki satırlar tabloyu tam dolduruyorsa dikey kaydırma çubuğu çıkıyor. Kabul edildi; tasarımda tabloya 2px pay bırakmak yetiyor.
+- `ListView`/`TableView` boşken `placeholder` düğümünü gösteriyor; Modena varsayılanı İngilizce "No content in table". Her ekran kendi `Label`'ını veriyor.
+- `ListChangeListener` `setAll` / `add` / `set` başına bir olay alıyor. Toplu uygulama olay sayısını azaltmıyor, yalnızca UI'ya aktarma sayısını azaltıyor (1004 değişiklik ≤3 aktarım).

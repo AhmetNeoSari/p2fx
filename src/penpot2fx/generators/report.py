@@ -118,6 +118,10 @@ def render_report(
                     f"  - `{p.listener_method}(ListChange<{p.value_type.boxed}>)` (satırlar,"
                     f" sırayla, en fazla {p.max_rate} Hz)"
                 )
+                if s.load and p.field.collection and p.field.collection.source:
+                    lines.append(
+                        "    - Önce abone olunur, sonra load; load satırları öncekileri ezer."
+                    )
         if not calls and not s.load and not s.listener:
             lines.append("- Backend metodu yok.")
     lines += ["", "## Dönüştürülemeyenler ve yaklaşık çevrilenler", ""]

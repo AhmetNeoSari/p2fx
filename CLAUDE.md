@@ -24,9 +24,9 @@ env -u PYTHONPATH .venv/bin/pip install -r requirements-dev.txt
 env -u PYTHONPATH .venv/bin/pip install --no-build-isolation --no-deps -e .
 
 # Test, lint, tip denetimi
-env -u PYTHONPATH .venv/bin/pytest                    # ~105 sn; örnek dosyalar / JDK yoksa ilgili testler atlanır
-env -u PYTHONPATH .venv/bin/pytest -m "not slow"      # ~7 sn; büyük örnekleri okumaz, Maven çalıştırmaz
-env -u PYTHONPATH .venv/bin/pytest -m java            # ~75 sn; üretilen projeyi mvn + JDK 11 ile derleyip sürer, yerleşimi, görüntüyü, Tab sırasını, gezinmeyi ölçer
+env -u PYTHONPATH .venv/bin/pytest                    # ~140 sn; örnek dosyalar / JDK yoksa ilgili testler atlanır
+env -u PYTHONPATH .venv/bin/pytest -m "not slow"      # ~10 sn; büyük örnekleri okumaz, Maven çalıştırmaz
+env -u PYTHONPATH .venv/bin/pytest -m java            # ~130 sn; üretilen projeyi mvn + JDK 11 ile derleyip sürer, yerleşimi, görüntüyü, Tab sırasını, gezinmeyi ölçer
 # P2FX_TEST_FONTS=<klasör>: satış panosu testleri o klasördeki TTF'leri gömer (Poppins repoda yok)
 env -u PYTHONPATH .venv/bin/ruff check .
 env -u PYTHONPATH .venv/bin/ruff format --check .     # düzeltmek için: ruff format .
@@ -86,7 +86,7 @@ src/penpot2fx/             araç (Python 3.12, src düzeni)
   regen.py                 yeniden üretim: kaybolan adlar, silinenler, sahipsiz dosyalar
 tests/                     pytest; conftest.py örnek dosya fixture'ı
   penpot_factory.py        1/2/3 düzeninde .penpot yazan yardımcı (Penpot yazıcısının taklidi)
-  java/                    üretilen uygulamayı süren Java programları (Fx, LoginCheck, LayoutDump, ImageDiff, ControlsCheck, NavigationCheck, PartsCheck, WindowCheck, ...)
+  java/                    üretilen uygulamayı süren Java programları (Fx, LoginCheck, LayoutDump, ImageDiff, ControlsCheck, NavigationCheck, PartsCheck, WindowCheck, DataCheck, ...)
   layout_check.py          LayoutDump çıktısını tasarımdaki kutularla karşılaştırma, board resmi
 samples/public/            açık örnek .penpot dosyaları (git'e girmez, yoksa testler atlanır)
 samples/private/           kullanıcının dosyaları: gizli, içeriğini vault'a/teste kopyalama

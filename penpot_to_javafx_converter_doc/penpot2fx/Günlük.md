@@ -43,3 +43,10 @@ durum: aktif
   Satış ve Prototype örneklerinde overlay'ler doğru yerde. 292 test. Kararlar → [[ADR-013 Gezinme overlay ve include]].
 - Kullanıcıya bakan değişiklik: diyaloglar artık ayrı pencere değil → [[Kullanıcıdan Beklenenler]] #9.
 - Kullanıcı "ayrı pencerede açılması gereken diyaloglar var. devam" dedi. `p2fx.yaml` `window: modal | modeless` eklendi (`bae6aa0`, ADR-013 madde 8); #9 kapandı. Ardından [[Stage 09 - Veri]] başladı.
+- Kullanıcı iki soruyu cevapladı: tablo/liste verisi hem load hem canlı; combo seçenekleri hem backend hem sabit (`{options=…}`).
+- [[Stage 09 - Veri]] bitti (`stage-9`):
+  - tablo kolonları, liste satır şablonu, combo seçenekleri tasarımdan; satır tipi ve örtük load;
+  - yükleniyor / boş / hata durumları, `reload()`, mock boş anahtarı;
+  - canlı tablo ve listeler (`ListChange`, `ListFeed`).
+
+  Mock tabloyu tasarımın satırlarıyla dolduruyor, her durum backend olmadan gösteriliyor. 309 test. Kararlar → [[ADR-014 Veri koleksiyonlar]], JavaFX tablo bulguları → [[JavaFX stil davranışı]].

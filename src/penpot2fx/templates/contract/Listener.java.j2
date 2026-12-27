@@ -14,7 +14,12 @@ public interface {{ s.listener }} {
 
 {% endif %}
 {% if p.collection %}
-    /** rows: every change is applied in order, the screen refreshes at most {{ p.max_rate }} times a second. */
+    /**
+     * rows: every change is applied in order, the screen refreshes at most {{ p.max_rate }} times a second.
+{% if s.load and p.field.collection.source %}
+     * The screen subscribes before it loads: the load's rows replace changes sent before them.
+{% endif %}
+     */
     default void {{ p.listener_method }}(ListChange<{{ p.value_type.boxed }}> change) {
     }
 {% else %}
