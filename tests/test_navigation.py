@@ -16,7 +16,7 @@ from penpot2fx import ir
 from penpot2fx.analyzer import analyze
 from penpot2fx.analyzer.core import Analysis
 from penpot2fx.cli import main
-from penpot2fx.config import parse_config
+from penpot2fx.config import ConfigError, parse_config
 from penpot2fx.errors import ExitCode
 from penpot2fx.generators.javamodel import anchor_class
 from penpot2fx.reader import read_package
@@ -304,4 +304,98 @@ def test_parts_work_in_the_application(tmp_path: Path, jdk: Path) -> None:  # no
         "SCREEN HOME",
         "BAR HOME 0.0 0.0 120.0 400.0",
         "COMPACT HOME true",
+    ]
+
+
+# -- dialogs in their own window ---------------------------------------------------------
+
+WINDOW_YAML = """\
+project:
+  package: com.example.nav
+screens:
+  Filters: { window: modal }
+  Tip: { window: modeless }
+"""
+
+
+def test_a_dialog_can_open_in_its_own_window(tmp_path: Path) -> None:
+    builder, _ = build_navigation()
+    analysis = _analysis(builder, tmp_path, WINDOW_YAML)
+    windows = {s.name: s.window for s in analysis.design.screens}
+    assert windows == {"Home": None, "Details": None, "Menu": None, "Filters": "modal",
+                       "Tip": "modeless"}  # fmt: skip
+    home = _actions(analysis, "Home")
+    # a window has no place over the screen: the link's overlay settings are reported
+    assert _nav(home["filters"]) == ir.Navigation(ir.NavigationKind.OPEN_DIALOG, "Filters")
+    assert _nav(home["help"]) == ir.Navigation(ir.NavigationKind.TOGGLE_DIALOG, "Tip")
+    assert _nav(home["openMenu"]).overlay is not None
+    reported = [d.message for d in analysis.diagnostics.items if d.code == "overlay-window"]
+    assert len(reported) == 2
+    assert "'Filters' ayrı pencerede" in reported[0]
+
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "p2fx.yaml").write_text(WINDOW_YAML, encoding="utf-8")
+    assert main(["generate", str(tmp_path / "d.penpot"), "--out", str(out)]) == ExitCode.OK
+    frontend = out / "frontend/src/main/generated/com/example/nav/frontend"
+    screen = (frontend / "Screen.java").read_text(encoding="utf-8")
+    assert 'FILTERS("Filters", 200, 140, true, Window.MODAL)' in screen
+    assert 'TIP("Tip", 120, 60, true, Window.MODELESS)' in screen
+    assert 'HOME("Home", 480, 360, false, Window.NONE)' in screen
+    vm = (frontend / "home/HomeViewModelBase.java").read_text(encoding="utf-8")
+    assert "navigator.openDialog(Screen.FILTERS);" in vm
+    assert "navigator.toggleDialog(Screen.TIP);" in vm
+    report = (out / "p2fx-report.md").read_text(encoding="utf-8")
+    assert "| Filters | dialog (ayrı pencere, modal) |" in report
+    assert "| Tip | dialog (ayrı pencere) |" in report
+
+
+def test_only_dialogs_open_in_a_window(tmp_path: Path) -> None:
+    builder, _ = build_navigation()
+    yaml = NAVIGATION_YAML + "screens:\n  Home: { window: modal }\n"
+    analysis = _analysis(builder, tmp_path, yaml)
+    errors = [d.message for d in analysis.diagnostics.items if d.code == "config-reference"]
+    assert errors == [
+        "screens.Home.window: 'Home' bir dialog değil; ayrı pencerede yalnızca dialog'lar açılır"
+    ]
+
+
+def test_window_takes_modal_or_modeless() -> None:
+    with pytest.raises(ConfigError, match="window"):
+        parse_config(NAVIGATION_YAML + "screens:\n  Filters: { window: popup }\n")
+
+
+@pytest.mark.java
+@pytest.mark.slow
+def test_dialog_windows_work_in_the_application(tmp_path: Path, jdk: Path) -> None:  # noqa: F811
+    builder, _ = build_navigation()
+    design = builder.write_v1(tmp_path / "nav.penpot")
+    classpath = _generate_and_build(
+        jdk, design, tmp_path / "nav", WINDOW_YAML, extra=("WindowCheck.java",)
+    )
+    out = _run(jdk, classpath, "WindowCheck")
+    lines = [line for line in out.splitlines() if line.split(" ")[0].isupper()]
+    assert lines == [
+        "SCREEN HOME DIALOGS  OVERLAYS 0",
+        # its own window: owned by the main window, modal, sized as the board
+        "WINDOW FILTERS Filters WINDOW_MODAL owner 200x140",
+        "SCREEN HOME DIALOGS FILTERS OVERLAYS 0",
+        "ACTIVE FILTERS true",
+        "BOX apply 16.0 80.0 100.0 32.0",  # the board's layout inside the window
+        "HIDDEN FILTERS",  # apply (close-overlay naming Filters)
+        "SCREEN HOME DIALOGS  OVERLAYS 0",
+        "ACTIVE FILTERS false",
+        # modeless, toggled by the same button
+        "WINDOW TIP Tip NONE owner 120x60",
+        "SCREEN HOME DIALOGS TIP OVERLAYS 0",
+        "HIDDEN TIP",
+        "SCREEN HOME DIALOGS  OVERLAYS 0",
+        # a modeless window stays open when the screen changes; a modal one closes
+        "WINDOW TIP Tip NONE owner 120x60",
+        "WINDOW FILTERS Filters WINDOW_MODAL owner 200x140",
+        "SCREEN DETAILS DIALOGS TIP OVERLAYS 0",  # Filters closed
+        "HIDDEN TIP",  # closed with the window's own close button
+        "SCREEN DETAILS DIALOGS  OVERLAYS 0",
+        # overlays still open over the screen
+        "SCREEN HOME DIALOGS MENU OVERLAYS 1",
     ]

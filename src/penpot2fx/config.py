@@ -87,6 +87,8 @@ class ScreenConfig(_Strict):
     load: LoadConfig | None = None
     collections: dict[str, CollectionConfig] = Field(default_factory=dict)
     state: dict[str, StateConfig] = Field(default_factory=dict)
+    # a dialog in a window of its own instead of over the screen (ADR-013)
+    window: Literal["modal", "modeless"] | None = None
 
 
 class OverrideConfig(_Strict):

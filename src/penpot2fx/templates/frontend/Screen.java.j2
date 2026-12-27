@@ -4,19 +4,21 @@ package {{ p.frontend }};
 /** Screens of the design, with their board size. */
 public enum Screen {
 {% for s in p.navigable %}
-    {{ s.constant }}({{ s.screen.name|jstr }}, {{ s.screen.root.rect.width|num }}, {{ s.screen.root.rect.height|num }}, {{ "true" if s.screen.dialog else "false" }}){{ "," if not loop.last else ";" }}
+    {{ s.constant }}({{ s.screen.name|jstr }}, {{ s.screen.root.rect.width|num }}, {{ s.screen.root.rect.height|num }}, {{ "true" if s.screen.dialog else "false" }}, Window.{{ (s.screen.window or "none")|upper }}){{ "," if not loop.last else ";" }}
 {% endfor %}
 
     private final String title;
     private final double width;
     private final double height;
     private final boolean dialog;
+    private final Window window;
 
-    Screen(String title, double width, double height, boolean dialog) {
+    Screen(String title, double width, double height, boolean dialog, Window window) {
         this.title = title;
         this.width = width;
         this.height = height;
         this.dialog = dialog;
+        this.window = window;
     }
 
     public String title() {
@@ -33,5 +35,15 @@ public enum Screen {
 
     public boolean isDialog() {
         return dialog;
+    }
+
+    /** Where the dialog opens (p2fx.yaml {@code window:}); NONE: over the screen. */
+    public Window window() {
+        return window;
+    }
+
+    /** A dialog's own window: NONE opens it over the screen in the main window. */
+    public enum Window {
+        NONE, MODAL, MODELESS
     }
 }

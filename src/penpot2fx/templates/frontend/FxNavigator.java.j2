@@ -20,6 +20,7 @@ import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.Pane;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
+import javafx.stage.Modality;
 import javafx.stage.Stage;
 
 /**
@@ -31,6 +32,11 @@ import javafx.stage.Stage;
  * their {@link Overlay}. A dimmed or close-on-click-outside dialog is modal, as in Penpot: a
  * backdrop keeps clicks away from the screen beneath and Tab stays inside the dialog. Any
  * other dialog leaves the screen usable, so the link that toggles it still works.
+ *
+ * <p>A dialog whose {@link Screen#window()} is not {@code NONE} (p2fx.yaml {@code window:})
+ * opens in a window of its own, owned by the main window and sized as its board; a
+ * {@code MODAL} one blocks the main window. Changing the screen closes the dialogs over it
+ * and the modal windows; a modeless window stays open until it is closed.
  */
 public final class FxNavigator implements Navigator {
     /** Penpot's overlay background (viewer.scss: rgb(0 0 0 / 0.2)). */
@@ -40,15 +46,29 @@ public final class FxNavigator implements Navigator {
     private final Consumer<String> urlOpener;
     private final Map<Screen, LoadedView> views = new EnumMap<>(Screen.class);
     private final Map<Screen, ScrollPane> frames = new EnumMap<>(Screen.class);
+    private final Map<Screen, Stage> windows = new EnumMap<>(Screen.class);
+    private final Consumer<Stage> windowShower;
     private final Deque<Screen> history = new ArrayDeque<>();
+    /** Open dialogs, in or over the window, in the order they opened. */
+    private final List<Screen> openDialogs = new ArrayList<>();
     private final StackPane layers = new StackPane();
     private final OverlayLayer overlays = new OverlayLayer();
     private ViewFactory factory;
     private Screen current;
 
     public FxNavigator(Stage stage, Consumer<String> urlOpener) {
+        this(stage, urlOpener, Stage::show);
+    }
+
+    /**
+     * {@code windowShower} shows a dialog's own window once it is made (title, owner,
+     * modality and scene set): the place to add icons or to place it; tests pass one that
+     * does not show it.
+     */
+    public FxNavigator(Stage stage, Consumer<String> urlOpener, Consumer<Stage> windowShower) {
         this.stage = Objects.requireNonNull(stage, "stage");
         this.urlOpener = Objects.requireNonNull(urlOpener, "urlOpener");
+        this.windowShower = Objects.requireNonNull(windowShower, "windowShower");
         layers.getStyleClass().add("p2fx-layers");
         layers.addEventFilter(KeyEvent.KEY_PRESSED, this::keepTabInDialog);
     }
@@ -66,9 +86,9 @@ public final class FxNavigator implements Navigator {
         return current;
     }
 
-    /** Whether {@code screen} is open as a dialog. */
+    /** Whether {@code screen} is open as a dialog, over the screen or in its own window. */
     public boolean isDialogOpen(Screen screen) {
-        return overlays.find(screen) != null;
+        return openDialogs.contains(screen);
     }
 
     public LoadedView view(Screen screen) {
@@ -78,7 +98,7 @@ public final class FxNavigator implements Navigator {
         return views.computeIfAbsent(screen, factory::create);
     }
 
-    /** The scroll pane around a screen. */
+    /** The scroll pane around a screen: in the main window, over it or in a dialog's window. */
     public ScrollPane frame(Screen screen) {
         return frames.computeIfAbsent(screen, key -> {
             ScrollPane scroll = new ScrollPane(view(key).root());
@@ -126,6 +146,10 @@ public final class FxNavigator implements Navigator {
         if (isDialogOpen(screen) || screen == current) {
             return;
         }
+        if (screen.window() != Screen.Window.NONE) {
+            openWindow(screen);
+            return;
+        }
         LoadedView view = view(screen);
         Region backdrop = null;
         if (overlay.isDimmed() || overlay.closesOnClickOutside()) {
@@ -140,6 +164,7 @@ public final class FxNavigator implements Navigator {
         }
         Entry entry = new Entry(screen, overlay, backdrop, frame(screen), layers.getScene());
         overlays.open(entry);
+        openDialogs.add(screen);
         view.viewModel().activate();
         // the scroll pane puts the dialog's content into the scene when its skin is made
         entry.frame.applyCss();
@@ -157,17 +182,15 @@ public final class FxNavigator implements Navigator {
 
     @Override
     public void closeDialog() {
-        Entry top = overlays.top();
-        if (top != null) {
-            close(top);
+        if (!openDialogs.isEmpty()) {
+            close(openDialogs.get(openDialogs.size() - 1));
         }
     }
 
     @Override
     public void closeDialog(Screen screen) {
-        Entry entry = overlays.find(screen);
-        if (entry != null) {
-            close(entry);
+        if (isDialogOpen(screen)) {
+            close(screen);
         } else {
             closeDialog();
         }
@@ -178,17 +201,48 @@ public final class FxNavigator implements Navigator {
         urlOpener.accept(url);
     }
 
-    private void close(Entry entry) {
-        overlays.close(entry);
-        view(entry.screen).viewModel().deactivate();
-        if (entry.focusBefore != null && entry.focusBefore.getScene() != null) {
+    private void openWindow(Screen screen) {
+        Stage window = windows.computeIfAbsent(screen, key -> {
+            Stage created = new Stage();
+            created.initOwner(stage);
+            created.initModality(key.window() == Screen.Window.MODAL ? Modality.WINDOW_MODAL
+                    : Modality.NONE);
+            created.setTitle(key.title());
+            created.setScene(new Scene(frame(key), key.width(), key.height()));
+            // closed by the user (the window's close button)
+            created.setOnHidden(event -> {
+                if (isDialogOpen(key)) {
+                    close(key);
+                }
+            });
+            return created;
+        });
+        openDialogs.add(screen);
+        view(screen).viewModel().activate();
+        windowShower.accept(window);
+    }
+
+    private void close(Screen screen) {
+        openDialogs.remove(screen);
+        Entry entry = overlays.find(screen);
+        if (entry != null) {
+            overlays.close(entry);
+        }
+        view(screen).viewModel().deactivate();
+        if (entry == null) {
+            windows.get(screen).hide();
+        } else if (entry.focusBefore != null && entry.focusBefore.getScene() != null) {
             entry.focusBefore.requestFocus();
         }
     }
 
+    // the dialogs over the screen and the modal windows; modeless windows stay
     private void closeAllDialogs() {
-        for (Entry top = overlays.top(); top != null; top = overlays.top()) {
-            close(top);
+        for (int i = openDialogs.size() - 1; i >= 0; i--) {
+            Screen screen = openDialogs.get(i);
+            if (screen.window() != Screen.Window.MODELESS) {
+                close(screen);
+            }
         }
     }
 

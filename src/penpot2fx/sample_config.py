@@ -91,6 +91,11 @@ def render_sample_config(design: ir.Design) -> str:
             body.append("    # collections:")
             for field in collections:
                 body.append(f"    #   {field.java_name}: {{ item: Order, source: orders }}")
+        if screen.dialog:
+            body.append(
+                "    # window: modal                   # ayrı pencere: modal | modeless "
+                "(yoksa ekranın üstünde)"
+            )
         body.append("    # load:                           # ekran açılınca çağrılır")
         body.append('    #   response: { orders: "List<Order>" }')
         has_content = any(not line.lstrip().startswith("#") for line in body)

@@ -364,6 +364,7 @@ class Screen:
     load: tuple[DataField, ...] = ()
     background: Color | None = None
     part: bool = False  # an include part (SPEC 3.1): shown inside screens, not navigable
+    window: str | None = None  # a dialog's own window: "modal" | "modeless"; None: overlay
 
 
 @dataclass(frozen=True, slots=True)

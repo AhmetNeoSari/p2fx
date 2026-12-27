@@ -72,6 +72,8 @@ def render_report(
         fields = ", ".join(f"`{p.name}`" for p in s.properties) or "-"
         actions = ", ".join(f"`{x.method}` ({_KIND[x.kind.value]})" for x in s.actions) or "-"
         kind = "parça (include)" if s.part else "dialog" if s.screen.dialog else "ekran"
+        if s.screen.window:
+            kind += " (ayrı pencere, modal)" if s.screen.window == "modal" else " (ayrı pencere)"
         lines.append(
             f"| {s.name} | {kind} | {s.screen.page} / {s.screen.board} | {fields} | {actions} |"
         )

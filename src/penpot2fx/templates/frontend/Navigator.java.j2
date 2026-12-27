@@ -22,6 +22,11 @@ public interface Navigator {
         openDialog(screen, overlay);
     }
 
+    /** {@link #toggleDialog(Screen, Overlay)} for a plain dialog ({@link Overlay#DIALOG}). */
+    default void toggleDialog(Screen screen) {
+        toggleDialog(screen, Overlay.DIALOG);
+    }
+
     /** Closes the top-most dialog, if one is open. */
     void closeDialog();
 

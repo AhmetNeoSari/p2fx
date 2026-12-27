@@ -154,6 +154,7 @@ class _Analyzer:
         self.warned_screen_refs: set[str] = set()
         # include occurrences in the order they were met: (page, shape, part name, screen)
         self.include_uses: list[tuple[Page, Shape, str, str]] = []
+        self.windows: dict[str, str] = {}  # dialog name -> p2fx.yaml window
 
     # -- helpers -----------------------------------------------------------------------
 
@@ -755,7 +756,17 @@ class _Analyzer:
                         if action == "open-overlay"
                         else ir.NavigationKind.TOGGLE_DIALOG
                     )
-                    placement = self._placement(ctx, shape, interaction)
+                    placement = None
+                    if target in self.windows:
+                        self.diagnostics.info(
+                            "overlay-window",
+                            f"'{target}' ayrı pencerede açılıyor (p2fx.yaml window); bağın "
+                            "overlay konumu ve karartması kullanılmadı",
+                            where,
+                            shape_id=shape.id,
+                        )
+                    else:
+                        placement = self._placement(ctx, shape, interaction)
                     return ir.Navigation(kind, target, overlay=placement)
         return None
 
@@ -1126,6 +1137,7 @@ class _Analyzer:
             load=load,
             background=convert.color(background) if background else None,
             part=ctx.part,
+            window=self.windows.get(name) if dialog else None,
         )
 
     def _parts(self, screen_names: set[str]) -> list[ir.Screen]:
@@ -1162,6 +1174,14 @@ class _Analyzer:
                 )
                 continue
             config = self.config.screens.get(name) or ScreenConfig()
+            if config.window:
+                self._yaml_error(
+                    f"screens.{name}.window: '{name}' bir include parçası; ayrı pencerede "
+                    "yalnızca dialog'lar açılır",
+                    "screens",
+                    name,
+                    "window",
+                )
             ctx = _ScreenContext(page, shape, name, config, name, part=True)
             parts.append(self._screen_ir(ctx))
         return parts
@@ -1283,11 +1303,26 @@ class _Analyzer:
         named = self._register_screens(found)
         screens: list[ir.Screen] = []
         screen_shapes: dict[str, tuple[Page, Shape]] = {}
+        contexts: list[tuple[_ScreenContext, bool]] = []
         for page, board, assignment, name in named:
             key = self._screen_key(board, name, assignment)
             ctx = _ScreenContext(page, board, name, self._renamed_config(board, key), key)
-            screens.append(self._screen_ir(ctx, dialog=assignment.role is Role.DIALOG))
-            screen_shapes[name] = (page, board)
+            dialog = assignment.role is Role.DIALOG
+            contexts.append((ctx, dialog))
+            if ctx.config.window and not dialog:
+                self._yaml_error(
+                    f"screens.{key}.window: '{name}' bir dialog değil; ayrı pencerede yalnızca "
+                    "dialog'lar açılır",
+                    "screens",
+                    key,
+                    "window",
+                )
+            elif ctx.config.window:
+                self.windows[name] = ctx.config.window
+        # every dialog's window is known before links to it are read
+        for ctx, dialog in contexts:
+            screens.append(self._screen_ir(ctx, dialog=dialog))
+            screen_shapes[ctx.name] = (ctx.page, ctx.board)
         screens += self._parts({s.name for s in screens})
         self._check_config_screens()
         project = self.config.project
