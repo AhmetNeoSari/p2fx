@@ -41,7 +41,7 @@ Kabul ölçütü sağlandı (2026-12-27). SPEC 6'nın her durumu `tests/test_reg
 - `p2fx diff --accept-renames` yeni/silinen sınıfları, `LoginViewModel.java:18: canLogin → canSignIn` ve `p2fx.yaml:6` uyarısını verdi; hiçbir şey yazmadı.
 - Kabulden sonra `mvn package` tam o `@Override` satırında düştü, düzeltilince geçti (Java testi: `test_accepted_rename_breaks_only_the_reported_line`).
 - Satış panosunda yeniden üretim ve `diff` ~1,3 sn, "değişiklik yok".
-- 230 test (java dahil ~50 sn); ruff, ruff format, mypy temiz.
+- 231 test (java dahil ~60 sn); ruff, ruff format, mypy temiz.
 
 **Yolda bulunanlar:**
 - Kabulden sonra yaml eski adı kullanınca bir sonraki üretim hata veriyordu → takma adlar lock'ta tutuluyor (ADR-009 madde 4).
