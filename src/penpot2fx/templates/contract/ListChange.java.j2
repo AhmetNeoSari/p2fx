@@ -1,0 +1,103 @@
+// {{ note }}
+package {{ p.contract }};
+
+import java.util.Collections;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * A change to the rows of a live list or table (p2fx.yaml {@code update: live}). The
+ * backend pushes them through the screen's listener; the screen applies every change in
+ * order, at most {@code maxRate} times a second.
+ */
+public final class ListChange<T> {
+    /** What the change does. */
+    public enum Kind {
+        REPLACE_ALL, SET, ADD, REMOVE
+    }
+
+    private final Kind kind;
+    private final int index;
+    private final List<T> rows;
+
+    private ListChange(Kind kind, int index, List<T> rows) {
+        this.kind = kind;
+        this.index = index;
+        this.rows = rows;
+    }
+
+    /** All rows at once. */
+    public static <T> ListChange<T> replaceAll(List<T> rows) {
+        return new ListChange<>(Kind.REPLACE_ALL, -1, Collections.unmodifiableList(Objects.requireNonNull(rows, "rows")));
+    }
+
+    /** The row at {@code index} becomes {@code row}. */
+    public static <T> ListChange<T> set(int index, T row) {
+        return new ListChange<>(Kind.SET, index, Collections.singletonList(row));
+    }
+
+    /** {@code row} is appended. */
+    public static <T> ListChange<T> add(T row) {
+        return new ListChange<>(Kind.ADD, -1, Collections.singletonList(row));
+    }
+
+    /** {@code row} is inserted at {@code index}. */
+    public static <T> ListChange<T> add(int index, T row) {
+        return new ListChange<>(Kind.ADD, index, Collections.singletonList(row));
+    }
+
+    /** The row at {@code index} is removed. */
+    public static <T> ListChange<T> remove(int index) {
+        return new ListChange<>(Kind.REMOVE, index, Collections.<T>emptyList());
+    }
+
+    public Kind getKind() {
+        return kind;
+    }
+
+    /** The row's position; -1 for REPLACE_ALL and for an appending ADD. */
+    public int getIndex() {
+        return index;
+    }
+
+    public List<T> getRows() {
+        return rows;
+    }
+
+    /** Applies the change; an index outside the list is ignored, as the list moved on. */
+    public void applyTo(List<T> list) {
+        switch (kind) {
+            case REPLACE_ALL:
+                if (list.isEmpty() && rows.isEmpty()) {
+                    return;
+                }
+                list.clear();
+                list.addAll(rows);
+                return;
+            case SET:
+                if (index >= 0 && index < list.size()) {
+                    list.set(index, rows.get(0));
+                }
+                return;
+            case ADD:
+                if (index < 0 || index > list.size()) {
+                    list.add(rows.get(0));
+                } else {
+                    list.add(index, rows.get(0));
+                }
+                return;
+            case REMOVE:
+                if (index >= 0 && index < list.size()) {
+                    list.remove(index);
+                }
+                return;
+            default:
+                throw new IllegalStateException("unknown change " + kind);
+        }
+    }
+
+    @Override
+    public String toString() {
+        return "ListChange[" + kind + (index >= 0 ? " " + index : "") + ", " + rows.size() + " rows]";
+    }
+}

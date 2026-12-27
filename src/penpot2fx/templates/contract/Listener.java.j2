@@ -1,14 +1,26 @@
 // {{ note }}
 package {{ s.contract_package }};
+{% if imports %}
+
+{% for imp in imports %}
+import {{ imp }};
+{% endfor %}
+{% endif %}
 
 /** Live values the backend pushes to screen {{ s.name }}. Any thread may call these. */
 public interface {{ s.listener }} {
-{% for p in s.state_properties %}
+{% for p in s.listener_properties %}
 {% if not loop.first %}
 
 {% endif %}
+{% if p.collection %}
+    /** rows: every change is applied in order, the screen refreshes at most {{ p.max_rate }} times a second. */
+    default void {{ p.listener_method }}(ListChange<{{ p.value_type.boxed }}> change) {
+    }
+{% else %}
     /** {{ "stream: only the latest value counts, the screen refreshes at most " ~ p.max_rate ~ " times a second" if p.stream else "event: every value is shown in order" }}. */
     default void {{ p.listener_method }}({{ p.value_type.text }} value) {
     }
+{% endif %}
 {% endfor %}
 }

@@ -15,6 +15,12 @@ public class Mock{{ s.api }} implements {{ s.api }} {
 {% for st in states if st.walk %}
     private final Random {{ st.prop.name }}Random = new Random({{ st.seed }}L);
 {% endfor %}
+{% for live in lives %}
+    private final List<{{ live.prop.value_type.boxed }}> {{ live.prop.name }} = {{ live.rows }};
+{% endfor %}
+{% if lives %}
+    private int rowTicks;
+{% endif %}
     private ScheduledFuture<?> ticker;
 {% endif %}
 {% for a in s.actions if a.calls_backend %}
@@ -58,6 +64,9 @@ public class Mock{{ s.api }} implements {{ s.api }} {
 {% for st in states if st.emit_initial %}
             listener.{{ st.prop.listener_method }}({{ st.prop.name }});
 {% endfor %}
+{% for live in lives if live.initial %}
+            listener.{{ live.prop.listener_method }}(ListChange.replaceAll({{ live.prop.name }}));
+{% endfor %}
         }, 0L);
 {% if any_walk %}
         if (ticker == null) {
@@ -86,7 +95,27 @@ public class Mock{{ s.api }} implements {{ s.api }} {
             listener.{{ st.prop.listener_method }}({{ st.prop.name }});
 {% endfor %}
         }
+{% if lives %}
+        if (++rowTicks % {{ row_ticks }} == 0) {
+            changeRows(rowTicks / {{ row_ticks }});
+        }
+{% endif %}
     }
+{% if lives %}
+
+    /** Row changes ten times a second: one row after another takes its neighbour's values. */
+    private void changeRows(int step) {
+{% for live in lives %}
+        if ({{ live.prop.name }}.size() > 1) {
+            int index = step % {{ live.prop.name }}.size();
+            {{ live.prop.value_type.boxed }} row = {{ live.prop.name }}.get((index + step / {{ live.prop.name }}.size() + 1) % {{ live.prop.name }}.size());
+            for ({{ s.listener }} listener : listeners) {
+                listener.{{ live.prop.listener_method }}(ListChange.set(index, row));
+            }
+        }
+{% endfor %}
+    }
+{% endif %}
 {% endif %}
 {% endif %}
 }

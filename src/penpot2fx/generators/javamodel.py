@@ -385,6 +385,16 @@ class JScreen:
 
     @property
     def state_properties(self) -> list[JProperty]:
+        """Values the backend pushes (ADR-005)."""
+        return [p for p in self.properties if p.listener_method and not p.collection]
+
+    @property
+    def live_properties(self) -> list[JProperty]:
+        """Lists and tables whose rows the backend changes (ADR-014)."""
+        return [p for p in self.properties if p.listener_method and p.collection]
+
+    @property
+    def listener_properties(self) -> list[JProperty]:
         return [p for p in self.properties if p.listener_method]
 
     @property
@@ -500,7 +510,7 @@ class _Builder:
         if js.backend_method in ("id", "getClass", "hashCode", "toString"):
             self.error(f"'{name}' ekran adı Backend arayüzündeki bir metotla çakışıyor")
         self._properties(js)
-        if js.state_properties:
+        if js.listener_properties:
             js.listener = f"{name}Listener"
         self._controls(js)
         self._actions(js)
@@ -532,6 +542,7 @@ class _Builder:
                 item = self.jtype(spec.type or JavaType("String"))
                 fixed = spec.collection.samples if spec.collection and spec.collection.fixed else ()
                 items = ", ".join(java_string(s[0]) for s in fixed)
+                live = bool(spec.collection and spec.collection.live)
                 js.properties.append(
                     JProperty(
                         spec.java_name,
@@ -541,6 +552,8 @@ class _Builder:
                         item,
                         f"FXCollections.observableArrayList({items})",
                         collection=True,
+                        listener_method=f"on{upper_first(spec.java_name)}" if live else None,
+                        max_rate=spec.collection.max_rate if spec.collection else 30,
                     )
                 )
                 js.properties.append(
@@ -772,7 +785,7 @@ class _Builder:
         for prop in js.properties:
             claim(prop.name, f"alan '{prop.name}'", RESERVED_VM_MEMBERS, vm)
             claim(prop.accessor, f"alan '{prop.name}'", RESERVED_VM_MEMBERS, vm)
-            if prop.stream:
+            if prop.stream or (prop.collection and prop.listener_method):
                 claim(prop.feed, f"alan '{prop.name}'", RESERVED_VM_MEMBERS, vm)
         for action in js.actions:
             owner = f"eylem '{action.method}'"

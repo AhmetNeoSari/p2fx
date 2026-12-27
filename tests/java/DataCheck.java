@@ -1,5 +1,7 @@
 // Test program (not generated): Stage 9 data in the generated application.
-// Usage: DataCheck <snapshot.png> [states]   (design: tests/penpot_factory.build_data)
+// Usage: DataCheck <snapshot.png> [states|live]   (design: tests/penpot_factory.build_data)
+// "live" (p2fx.yaml: alerts update: live): the mock changes the list rows; a ListFeed applies
+// a burst of changes from another thread in order, in few UI hand-overs.
 // "states": prints the placeholders while loading and after it (run with
 // -Dapp.mock.empty=load or -Dapp.mock.fail=load), then reloads without the failure.
 // Opens the Orders screen with the mock backend, waits for the load and prints:
@@ -10,14 +12,23 @@
 //   PLACEHOLDER <id> <text>              what an empty / loading / failed list shows
 //   REQUEST <selected mode> <selected city>   after choosing in the combos
 import com.example.data.contract.Backends;
+import com.example.data.contract.ListChange;
+import com.example.data.frontend.ListFeed;
+import com.example.data.frontend.Scheduler;
 import com.example.data.frontend.FxNavigator;
 import com.example.data.frontend.Screen;
 import com.example.data.frontend.ViewFactory;
 import com.example.data.frontend.orders.OrdersViewModel;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicInteger;
 import javafx.application.Platform;
+import javafx.collections.FXCollections;
+import javafx.collections.ListChangeListener;
+import javafx.collections.ObservableList;
 import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.control.ComboBox;
@@ -39,6 +50,8 @@ public final class DataCheck {
         try {
             if (args.length > 1 && args[1].equals("states")) {
                 states(args[0]);
+            } else if (args.length > 1 && args[1].equals("live")) {
+                live();
             } else {
                 run(args[0]);
             }
@@ -117,6 +130,40 @@ public final class DataCheck {
         settle();
         System.out.println("RELOADED " + Fx.call(() -> vm.getOrders().size() + " " + vm.getAlerts().size()
                 + " error=" + vm.loadErrorProperty().get().isEmpty()));
+    }
+
+    private static void live() throws Exception {
+        OrdersViewModel vm = open();
+        Fx.await("load", 5000, () -> !vm.loadRunningProperty().get());
+        AtomicInteger changes = new AtomicInteger();
+        Fx.run(() -> vm.getAlerts().addListener((ListChangeListener<Object>) c -> changes.incrementAndGet()));
+        Thread.sleep(1500);
+        int count = changes.get();
+        System.out.println("LIVE changed=" + (count > 2) + " rate=" + (count <= 20)
+                + " size=" + Fx.call(() -> vm.getAlerts().size()));
+
+        ObservableList<String> rows = FXCollections.observableArrayList();
+        AtomicInteger handOvers = new AtomicInteger();
+        Executor ui = task -> {
+            handOvers.incrementAndGet();
+            Platform.runLater(task);
+        };
+        ListFeed<String> feed = new ListFeed<>(ui, Scheduler.system(), 30, rows);
+        Thread pusher = new Thread(() -> {
+            feed.offer(ListChange.replaceAll(Arrays.asList("a", "b")));
+            for (int i = 0; i < 1000; i++) {
+                feed.offer(ListChange.add("r" + i));
+            }
+            feed.offer(ListChange.remove(0));
+            feed.offer(ListChange.set(0, "B"));
+            feed.offer(ListChange.add(1, "x"));
+            feed.offer(ListChange.remove(5000));
+        });
+        pusher.start();
+        pusher.join();
+        Thread.sleep(300);
+        System.out.println("FEED " + Fx.call(() -> rows.size() + " " + rows.subList(0, 3) + " " + rows.get(rows.size() - 1))
+                + " handovers=" + (handOvers.get() <= 3));
     }
 
     private static void placeholder(String id) throws Exception {

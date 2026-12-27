@@ -113,6 +113,11 @@ def render_report(
             for p in s.state_properties:
                 mode = f"stream, en fazla {p.max_rate} Hz" if p.stream else "event"
                 lines.append(f"  - `{p.listener_method}({p.value_type.text})` ({mode})")
+            for p in s.live_properties:
+                lines.append(
+                    f"  - `{p.listener_method}(ListChange<{p.value_type.boxed}>)` (satırlar,"
+                    f" sırayla, en fazla {p.max_rate} Hz)"
+                )
         if not calls and not s.load and not s.listener:
             lines.append("- Backend metodu yok.")
     lines += ["", "## Dönüştürülemeyenler ve yaklaşık çevrilenler", ""]

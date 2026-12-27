@@ -1,0 +1,67 @@
+// {{ note }}
+package {{ p.frontend }};
+
+import java.util.Objects;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
+import javafx.collections.ObservableList;
+import {{ p.contract }}.ListChange;
+
+/**
+ * Applies the row changes of a live list or table on the UI thread, in order, at most
+ * {@code maxRate} times a second (ADR-014): unlike a {@link Coalescer} nothing is dropped;
+ * the changes that arrive in between are applied together. Any thread may call
+ * {@link #offer}.
+ */
+public final class ListFeed<T> {
+    private final Executor ui;
+    private final Scheduler scheduler;
+    private final long periodNanos;
+    private final ObservableList<T> rows;
+    private final Queue<ListChange<T>> queue = new ConcurrentLinkedQueue<>();
+    private final AtomicBoolean pending = new AtomicBoolean();
+    private volatile long lastDelivery;
+    private volatile boolean delivered;
+
+    public ListFeed(Executor ui, Scheduler scheduler, int maxRate, ObservableList<T> rows) {
+        if (maxRate <= 0) {
+            throw new IllegalArgumentException("maxRate must be positive: " + maxRate);
+        }
+        this.ui = Objects.requireNonNull(ui, "ui");
+        this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
+        this.periodNanos = 1_000_000_000L / maxRate;
+        this.rows = Objects.requireNonNull(rows, "rows");
+    }
+
+    public void offer(ListChange<T> change) {
+        if (change == null) {
+            return;
+        }
+        queue.add(change);
+        if (!pending.compareAndSet(false, true)) {
+            return;
+        }
+        long wait = delivered ? lastDelivery + periodNanos - scheduler.nanoTime() : 0L;
+        if (wait <= 0L) {
+            ui.execute(this::deliver);
+        } else {
+            scheduler.schedule(() -> ui.execute(this::deliver), wait);
+        }
+    }
+
+    /** Drops the changes not applied yet, for example when the screen is left. */
+    public void clear() {
+        queue.clear();
+    }
+
+    private void deliver() {
+        pending.set(false);
+        lastDelivery = scheduler.nanoTime();
+        delivered = true;
+        for (ListChange<T> change = queue.poll(); change != null; change = queue.poll()) {
+            change.applyTo(rows);
+        }
+    }
+}

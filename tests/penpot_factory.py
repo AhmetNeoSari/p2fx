@@ -1811,3 +1811,13 @@ DATA_YAML = """\
 project:
   package: com.example.data
 """
+
+LIVE_YAML: Final = (
+    DATA_YAML
+    + """\
+screens:
+  Orders:
+    collections:
+      alerts: { update: live, maxRate: 10 }
+"""
+)

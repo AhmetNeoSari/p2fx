@@ -256,6 +256,7 @@ class _Generator:
             "NotImplemented",
             "NotImplementedException",
             "Subscription",
+            "ListChange",
         ):
             self.add(_java_path(p.contract, name, "contract"), f"contract/{name}.java.j2")
         for cls in p.types:
@@ -278,10 +279,15 @@ class _Generator:
                 imports=_imports(names, s.contract_package),
             )
             if s.listener:
+                listener_imports: set[str] = set()
+                for prop in s.live_properties:
+                    listener_imports.add(f"{p.contract}.ListChange")
+                    listener_imports.update(prop.value_type.imports)
                 self.add(
                     _java_path(s.contract_package, s.listener, "contract"),
                     "contract/Listener.java.j2",
                     s=s,
+                    imports=_imports(listener_imports, s.contract_package),
                 )
             for enum in s.enums:
                 field = next(pr.name for pr in s.properties if pr.value_type.enum == enum.name)
@@ -309,6 +315,7 @@ class _Generator:
             "Scheduler",
             "SystemScheduler",
             "Coalescer",
+            "ListFeed",
             "ViewSupport",
             "ConstraintPane",
             "BoolShape",
@@ -418,6 +425,8 @@ class _Generator:
             names.add(f"{p.frontend}.Overlay")
         if s.stream_properties:
             names.add(f"{p.frontend}.Coalescer")
+        if s.live_properties:
+            names.update({f"{p.frontend}.ListFeed", f"{p.contract}.ListChange"})
         if s.listener:
             names.add(f"{p.contract}.Subscription")
         if any(a.calls_backend for a in s.actions) or s.load:
@@ -710,8 +719,14 @@ class _Generator:
     def sample_rows(
         self, screen: str, spec: ir.FieldSpec, list_type: JType, imports: set[str]
     ) -> str:
-        """The rows a mock load answers for a collection: the design's sample rows, or three
-        made-up ones when the design shows none (ADR-014)."""
+        """The rows a mock load answers for a collection (ADR-014)."""
+        listed = self.sample_list(spec, list_type, imports)
+        return f'MockSupport.rows({java_string(screen)}, "load", {listed})'
+
+    def sample_list(
+        self, spec: ir.FieldSpec, list_type: JType, imports: set[str], indent: int = 20
+    ) -> str:
+        """The design's sample rows, or three made-up ones when the design shows none."""
         collection = spec.collection
         imports.update(list_type.imports)
         item_text = list_type.text[len("List<") : -1] if list_type.text.startswith("List<") else ""
@@ -735,10 +750,8 @@ class _Generator:
             ]
             values.append(f"new {cls.name}({', '.join(args)})")
         imports.add("java.util.Arrays")
-        listed = (
-            "Arrays.asList(\n                    " + ",\n                    ".join(values) + ")"
-        )
-        return f'MockSupport.rows({java_string(screen)}, "load", {listed})'
+        gap = "\n" + " " * indent
+        return f"Arrays.asList({gap}" + f",{gap}".join(values) + ")"
 
     def mock(self) -> None:
         p = self.p
@@ -796,7 +809,7 @@ class _Generator:
         states = []
         enum_toggles: dict[str, str] = {}
         bool_toggles: dict[str, bool] = {}
-        for index, prop in enumerate(s.state_properties):
+        for index, prop in enumerate(s.state_properties):  # rows: live below
             vt = prop.value_type
             walk = ""
             if prop.stream and vt.text in ("double", "float", "int", "long"):
@@ -837,6 +850,19 @@ class _Generator:
                     "seed": 42 + index,
                 }
             )
+        lives = []
+        for prop in s.live_properties:
+            list_text = f"List<{prop.value_type.boxed}>"
+            list_type = JType(list_text, list_text, prop.value_type.imports)
+            imports.add(f"{p.contract}.ListChange")
+            lives.append(
+                {
+                    "prop": prop,
+                    # with a load the rows arrive there; else the first change brings them
+                    "initial": not (prop.field.collection and prop.field.collection.source),
+                    "rows": self.sample_list(prop.field, list_type, imports, indent=12),
+                }
+            )
         if s.listener:
             imports.update(
                 {
@@ -855,10 +881,12 @@ class _Generator:
             answers=answers,
             load_answer=load_answer,
             states=states,
+            lives=lives,
             enum_toggles=enum_toggles,
             bool_toggles=bool_toggles,
-            any_walk=any(st["walk"] for st in states),
+            any_walk=any(st["walk"] for st in states) or bool(lives),
             tick_rate=MOCK_TICK_RATE,
+            row_ticks=MOCK_TICK_RATE // 10,
         )
 
     def backend(self) -> None:

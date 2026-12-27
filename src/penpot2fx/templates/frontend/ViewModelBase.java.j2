@@ -24,10 +24,18 @@ public abstract class {{ s.name }}ViewModelBase extends ScreenViewModel {
 {% for prop in s.stream_properties %}
     private final Coalescer<{{ prop.value_type.boxed }}> {{ prop.feed }};
 {% endfor %}
+{% for prop in s.live_properties %}
+    private final ListFeed<{{ prop.value_type.boxed }}> {{ prop.feed }};
+{% endfor %}
 {% if s.listener %}
     private final {{ s.listener }} listener = new {{ s.listener }}() {
-{% for prop in s.state_properties %}
+{% for prop in s.listener_properties %}
         @Override
+{% if prop.collection %}
+        public void {{ prop.listener_method }}(ListChange<{{ prop.value_type.boxed }}> change) {
+            {{ prop.feed }}.offer(change);
+        }
+{% else %}
         public void {{ prop.listener_method }}({{ prop.value_type.text }} value) {
 {% if prop.stream %}
             {{ prop.feed }}.offer(value);
@@ -35,6 +43,7 @@ public abstract class {{ s.name }}ViewModelBase extends ScreenViewModel {
             ui.execute(() -> {{ prop.name }}.set(value));
 {% endif %}
         }
+{% endif %}
 {% if not loop.last %}
 
 {% endif %}
@@ -52,6 +61,9 @@ public abstract class {{ s.name }}ViewModelBase extends ScreenViewModel {
         this.api = Objects.requireNonNull(api, "api");
 {% for prop in s.stream_properties %}
         this.{{ prop.feed }} = new Coalescer<>(ui, scheduler, {{ prop.max_rate }}, {{ prop.name }}::set);
+{% endfor %}
+{% for prop in s.live_properties %}
+        this.{{ prop.feed }} = new ListFeed<>(ui, scheduler, {{ prop.max_rate }}, {{ prop.name }});
 {% endfor %}
     }
 {% for prop in s.properties %}
@@ -148,6 +160,9 @@ public abstract class {{ s.name }}ViewModelBase extends ScreenViewModel {
         Subscription running = subscription;
         subscription = Subscription.none();
         running.cancel();
+{% for prop in s.live_properties %}
+        {{ prop.feed }}.clear();
+{% endfor %}
     }
 {% endif %}
 {% endif %}

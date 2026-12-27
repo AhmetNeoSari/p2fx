@@ -19,6 +19,7 @@ from penpot_factory import (
     DATA_ALERTS,
     DATA_ORDERS,
     DATA_YAML,
+    LIVE_YAML,
     DesignBuilder,
     build_data,
     text_content,
@@ -308,4 +309,46 @@ def test_every_state_shows_without_a_backend(tmp_path: Path, jdk: Path) -> None:
         f"PLACEHOLDER alerts Yüklenemedi: {failure} [failed] shown=true",
         f"ERROR {failure}",
         "RELOADED 3 2 error=true",  # reload() after the failure
+    ]
+
+
+def test_a_live_list_takes_row_changes_from_the_backend(tmp_path: Path) -> None:
+    builder, _ = build_data()
+    design = builder.write_v1(tmp_path / "data.penpot")
+    out = tmp_path / "live"
+    out.mkdir()
+    (out / "p2fx.yaml").write_text(LIVE_YAML, encoding="utf-8")
+    assert main(["generate", str(design), "--out", str(out)]) == ExitCode.OK
+    contract = out / "contract/src/main/generated/com/example/data/contract"
+    listener = (contract / "orders/OrdersListener.java").read_text(encoding="utf-8")
+    assert "default void onAlerts(ListChange<AlertsRow> change) {" in listener
+    assert (contract / "ListChange.java").is_file()
+    frontend = out / "frontend/src/main/generated/com/example/data/frontend"
+    assert "import javafx.scene" not in (frontend / "ListFeed.java").read_text(encoding="utf-8")
+    vm = (frontend / "orders/OrdersViewModelBase.java").read_text(encoding="utf-8")
+    assert "this.alertsFeed = new ListFeed<>(ui, scheduler, 10, alerts);" in vm
+    assert "alertsFeed.offer(change);" in vm
+    assert "alertsFeed.clear();" in vm  # changes not applied yet are dropped on leaving
+    mock = (
+        out / "mock-backend/src/main/generated/com/example/data/mock/MockOrdersApi.java"
+    ).read_text(encoding="utf-8")
+    assert "listener.onAlerts(ListChange.set(index, row));" in mock
+    assert "ListChange.replaceAll" not in mock  # the load brings the first rows
+    report = (out / "p2fx-report.md").read_text(encoding="utf-8")
+    assert "`onAlerts(ListChange<AlertsRow>)` (satırlar, sırayla, en fazla 10 Hz)" in report
+
+
+@pytest.mark.java
+@pytest.mark.slow
+def test_live_rows_change_in_the_application(tmp_path: Path, jdk: Path) -> None:  # noqa: F811
+    builder, _ = build_data()
+    design = builder.write_v1(tmp_path / "data.penpot")
+    classpath = _generate_and_build(
+        jdk, design, tmp_path / "data", LIVE_YAML, extra=("DataCheck.java",)
+    )
+    out = _run(jdk, classpath, "DataCheck", str(tmp_path / "s.png"), "live")
+    assert [line for line in out.splitlines() if line.split(" ")[0].isupper()] == [
+        "LIVE changed=true rate=true size=2",
+        # replaceAll, 1000 adds, remove, set, insert, an index past the end: in order
+        "FEED 1002 [B, x, r0] r999 handovers=true",
     ]
