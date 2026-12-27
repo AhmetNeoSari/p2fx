@@ -236,6 +236,7 @@ class _Generator:
             "SystemScheduler",
             "Coalescer",
             "ViewSupport",
+            "ConstraintPane",
             "LoadedView",
             "ViewFactory",
             "FxNavigator",

@@ -8,14 +8,20 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 import javafx.scene.Scene;
+import javafx.scene.control.ScrollPane;
 import javafx.stage.Modality;
 import javafx.stage.Stage;
 
-/** {@link Navigator} on a JavaFX stage. Views are created once and kept. */
+/**
+ * {@link Navigator} on a JavaFX stage. Views are created once and kept. Each screen sits in a
+ * scroll pane: the screen grows with the window and scrolls once the window is smaller than
+ * the screen's minimum size (fixed parts of the design).
+ */
 public final class FxNavigator implements Navigator {
     private final Stage stage;
     private final Consumer<String> urlOpener;
     private final Map<Screen, LoadedView> views = new EnumMap<>(Screen.class);
+    private final Map<Screen, ScrollPane> frames = new EnumMap<>(Screen.class);
     private final Map<Screen, Stage> dialogStages = new EnumMap<>(Screen.class);
     private final Deque<Screen> history = new ArrayDeque<>();
     private final Deque<Stage> openDialogs = new ArrayDeque<>();
@@ -45,6 +51,18 @@ public final class FxNavigator implements Navigator {
             throw new IllegalStateException("attach(ViewFactory) was not called");
         }
         return views.computeIfAbsent(screen, factory::create);
+    }
+
+    /** The scroll pane around a screen: the root of its window. */
+    public ScrollPane frame(Screen screen) {
+        return frames.computeIfAbsent(screen, key -> {
+            ScrollPane scroll = new ScrollPane(view(key).root());
+            scroll.setFitToWidth(true);
+            scroll.setFitToHeight(true);
+            scroll.setStyle("-fx-background-color: transparent; -fx-background: transparent; "
+                    + "-fx-background-insets: 0; -fx-padding: 0;");
+            return scroll;
+        });
     }
 
     @Override
@@ -77,7 +95,7 @@ public final class FxNavigator implements Navigator {
             created.initOwner(stage);
             created.initModality(Modality.WINDOW_MODAL);
             created.setTitle(key.title());
-            created.setScene(new Scene(view.root(), key.width(), key.height()));
+            created.setScene(new Scene(frame(key), key.width(), key.height()));
             created.setOnHidden(event -> {
                 openDialogs.remove(created);
                 view.viewModel().deactivate();
@@ -112,9 +130,9 @@ public final class FxNavigator implements Navigator {
         }
         Scene scene = stage.getScene();
         if (scene == null) {
-            stage.setScene(new Scene(next.root(), screen.width(), screen.height()));
+            stage.setScene(new Scene(frame(screen), screen.width(), screen.height()));
         } else {
-            scene.setRoot(next.root());
+            scene.setRoot(frame(screen));
         }
         current = screen;
         next.viewModel().activate();

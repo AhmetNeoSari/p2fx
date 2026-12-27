@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Final
@@ -43,6 +44,8 @@ BLEND: Final = {
 _POS_V: Final = {"start": "TOP", "center": "CENTER", "end": "BOTTOM", "stretch": "TOP"}
 _POS_H: Final = {"start": "LEFT", "center": "CENTER", "end": "RIGHT", "stretch": "LEFT"}
 USE_PREF: Final = "-Infinity"
+_FRACTION: Final = re.compile(r'pref(?:Width|Height)="\d+\.\d')
+DISTRIBUTED: Final = frozenset({"space-between", "space-around", "space-evenly"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,7 +169,7 @@ class _ScreenWriter:
     # -- tree ----------------------------------------------------------------------------
 
     def document(self) -> str:
-        root = self.element(self.js.screen.root, None, "root", self.js.screen.name)
+        root = self.element(self.js.screen.root, None, "root", self.js.screen.name, (True, True))
         root.attrs.insert(0, ("fx:controller", self.controller))
         root.attrs.insert(0, ("xmlns:fx", "http://javafx.com/fxml/1"))
         root.attrs.insert(0, ("xmlns", "http://javafx.com/javafx/11"))
@@ -178,7 +181,9 @@ class _ScreenWriter:
 
     def _write(self, element: _Element, depth: int, lines: list[str]) -> None:
         pad = "    " * depth
-        attrs = "".join(f" {k}={quoteattr(v)}" for k, v in element.attrs)
+        # an attribute may be set twice (hidden and absolute both unmanage a node): last wins
+        unique = dict(element.attrs)
+        attrs = "".join(f" {k}={quoteattr(v)}" for k, v in unique.items())
         if not element.children and not element.text_children:
             lines.append(f"{pad}<{element.tag}{attrs}/>")
             return
@@ -193,15 +198,21 @@ class _ScreenWriter:
         lines.append(f"{pad}</{element.tag}>")
 
     def element(
-        self, node: ir.Node, parent: ir.Node | None, parent_kind: str, path: str
+        self,
+        node: ir.Node,
+        parent: ir.Node | None,
+        parent_kind: str,
+        path: str,
+        resizes: tuple[bool, bool] = (False, False),
     ) -> _Element:
+        """`resizes`: whether the node can change size at run time (horizontal, vertical)."""
         control = self.controls.get(node.id)
         if control is not None and control.control_class:
             element = self.control_element(node, control, path)
         elif node.kind in (ir.NodeKind.FRAME, ir.NodeKind.GROUP) or (
             control is not None and control.role in CONTAINER_ROLES
         ):
-            element = self.container(node, path)
+            element = self.container(node, path, resizes)
             if control is not None and control.role is Role.INCLUDE:
                 self.note("include rolü düz kapsayıcı olarak çizildi", 8, path)
         elif node.kind is ir.NodeKind.TEXT:
@@ -212,116 +223,266 @@ class _ScreenWriter:
             element = self.ellipse_element(node)
         else:
             element = _Element(self.use("javafx.scene.layout.Region"))
+            element.attrs.append(("styleClass", self.box_style(node, path)))
             if node.kind in (ir.NodeKind.IMAGE, ir.NodeKind.SVG_RAW):
                 self.note("görsel ve ham SVG yerine boş kutu kondu", 6, path)
         if control is not None and control.control_class:
             element.attrs.insert(0, ("fx:id", control.java_name))
+        if node.style.hidden:
+            element.attrs += [("visible", "false"), ("managed", "false")]
+        if node.rotation:
+            element.attrs.append(("rotate", fmt(node.rotation)))
         if parent is not None:
-            self.place(element, node, parent, parent_kind, path)
+            element = self.place(element, node, parent, parent_kind, path, resizes)
         else:
             element.attrs += [
                 ("prefWidth", fmt(node.rect.width)),
                 ("prefHeight", fmt(node.rect.height)),
             ]
-        if node.style.hidden:
-            element.attrs += [("visible", "false"), ("managed", "false")]
-        if node.rotation:
-            element.attrs.append(("rotate", fmt(node.rotation)))
         return element
 
-    def container(self, node: ir.Node, path: str) -> _Element:
+    def container(self, node: ir.Node, path: str, resizes: tuple[bool, bool]) -> _Element:
         layout = node.layout
         attrs: list[tuple[str, str]] = []
         extra: list[str] = []
         kind = "pane"
+        border = _border_inset(node.style)
         if isinstance(layout, ir.FlexLayout):
             column = layout.direction == "column"
             gap = layout.row_gap if column else layout.column_gap
-            if layout.wrap:
+            if layout.wrap and not _single_line(node):
                 tag = self.use("javafx.scene.layout.FlowPane")
                 kind = "flow"
                 if column:
                     attrs.append(("orientation", "VERTICAL"))
                 attrs += [("hgap", fmt(layout.column_gap)), ("vgap", fmt(layout.row_gap))]
+                if layout.justify_content in DISTRIBUTED:
+                    self.note(f"sarmalı flex'te '{layout.justify_content}' başa yaslandı", 5, path)
             else:
+                if layout.wrap:
+                    self.note("tek satıra sığan sarmalı flex sarmasız kutuya çevrildi", 5, path)
                 tag = self.use("javafx.scene.layout.VBox" if column else "javafx.scene.layout.HBox")
                 kind = "vbox" if column else "hbox"
-                if gap:
+                if gap and not self.distributes(node):
                     attrs.append(("spacing", fmt(gap)))
             main, cross = layout.justify_content, layout.align_items
-            vertical, horizontal = (main, cross) if column else (cross, main)
-            if main in ("space-between", "space-around", "space-evenly"):
-                self.note(f"flex '{main}' dağılımı başa yaslandı", 5, path)
-            attrs.append(("alignment", _pos(vertical, horizontal)))
-            extra.append(self.insets("padding", layout.padding))
+            if kind == "flow":
+                # lines as a block follow align-content; items in a line follow align-items
+                line_cross = layout.align_content if layout.align_content != "stretch" else "start"
+                if column:
+                    attrs.append(("columnHalignment", _POS_H.get(cross, "LEFT")))
+                    attrs.append(("alignment", _pos(main, line_cross)))
+                else:
+                    attrs.append(("rowValignment", _POS_V.get(cross, "TOP")))
+                    attrs.append(("alignment", _pos(line_cross, main)))
+            else:
+                vertical, horizontal = (main, cross) if column else (cross, main)
+                attrs.append(("alignment", _pos(vertical, horizontal)))
+            extra.append(self.insets("padding", _shrink(layout.padding, border)))
         elif isinstance(layout, ir.GridLayout):
             tag = self.use("javafx.scene.layout.GridPane")
             kind = "grid"
             attrs += [("hgap", fmt(layout.column_gap)), ("vgap", fmt(layout.row_gap))]
-            extra.append(self.insets("padding", layout.padding))
-            extra += self.grid_constraints(layout)
+            extra.append(self.insets("padding", _shrink(layout.padding, border)))
+            tracks = self.grid_constraints(layout, node, path, resizes)
+            extra += tracks
+            if any(_FRACTION.search(t) for t in tracks):
+                # pixel snapping would round every fractional track up and shift later cells
+                attrs.append(("snapToPixel", "false"))
+        elif (resizes[0] or resizes[1]) and node.children:
+            tag = self.use(f"{self.base_package}.ConstraintPane")
+            kind = "constraint"
+            attrs += [
+                ("designWidth", fmt(node.rect.width)),
+                ("designHeight", fmt(node.rect.height)),
+            ]
         else:
             tag = self.use("javafx.scene.layout.Pane")
-            if (
-                node.style.clip_content
-                and node.sizing.horizontal == "fix"
-                and node.sizing.vertical == "fix"
-            ):
-                rect = self.use("javafx.scene.shape.Rectangle")
-                extra.append(
-                    f'<clip><{rect} width="{fmt(node.rect.width)}" '
-                    f'height="{fmt(node.rect.height)}"/></clip>'
-                )
+        if node.style.clip_content and node.kind is ir.NodeKind.FRAME and _overflows(node):
+            attrs.append((f"{self.use(f'{self.base_package}.ViewSupport')}.clipToBounds", "true"))
         element = _Element(tag, attrs)
         element.attrs.append(("styleClass", self.box_style(node, path)))
         element.text_children = [e for e in extra if e]
         cells = self.grid_cells(node.layout) if isinstance(node.layout, ir.GridLayout) else {}
+        children: list[_Element] = []
         for child in node.children:
             child_path = f"{path} / {child.name}"
-            child_element = self.element(child, node, kind, child_path)
-            if kind == "grid":
-                row, col, row_span, col_span = cells.get(child.id, (0, 0, 1, 1))
-                if child.id not in cells:
+            child_element = self.element(
+                child, node, kind, child_path, self.child_resizes(child, kind, resizes)
+            )
+            if kind == "grid" and isinstance(node.layout, ir.GridLayout):
+                cell = cells.get(child.id) or ir.GridCell((child.id,), 1, 1)
+                if child.id not in cells and not child.sizing.absolute:
                     self.note("grid hücresi olmayan öğe ilk hücreye kondu", 5, child_path)
                 child_element.attrs += [
-                    ("GridPane.rowIndex", str(row)),
-                    ("GridPane.columnIndex", str(col)),
+                    ("GridPane.rowIndex", str(cell.row - 1)),
+                    ("GridPane.columnIndex", str(cell.column - 1)),
                 ]
-                if row_span > 1:
-                    child_element.attrs.append(("GridPane.rowSpan", str(row_span)))
-                if col_span > 1:
-                    child_element.attrs.append(("GridPane.columnSpan", str(col_span)))
-            element.children.append(child_element)
+                if cell.row_span > 1:
+                    child_element.attrs.append(("GridPane.rowSpan", str(cell.row_span)))
+                if cell.column_span > 1:
+                    child_element.attrs.append(("GridPane.columnSpan", str(cell.column_span)))
+                child_element.attrs += self.cell_alignment(node.layout, cell)
+            children.append(child_element)
+        distributes = kind in ("hbox", "vbox") and self.distributes(node)
+        if distributes:
+            children = self.with_spacers(node, children)
+        if distributes or (kind in ("hbox", "vbox", "flow") and _fractional(node)):
+            # each spacer or fractional item would be rounded up and the error would add up
+            element.attrs.insert(-1, ("snapToPixel", "false"))
+        element.children = children
         return element
 
-    def grid_cells(self, layout: ir.GridLayout) -> dict[str, tuple[int, int, int, int]]:
-        cells: dict[str, tuple[int, int, int, int]] = {}
-        for cell in layout.cells:
-            for node_id in cell.node_ids:
-                cells[node_id] = (cell.row - 1, cell.column - 1, cell.row_span, cell.column_span)
-        return cells
+    @property
+    def base_package(self) -> str:
+        return self.js.frontend_package.rsplit(".", 1)[0]
 
-    def grid_constraints(self, layout: ir.GridLayout) -> list[str]:
+    @staticmethod
+    def child_resizes(
+        child: ir.Node, parent_kind: str, resizes: tuple[bool, bool]
+    ) -> tuple[bool, bool]:
+        if child.sizing.absolute:
+            return (False, False)
+        if parent_kind in ("hbox", "vbox", "flow", "grid"):
+            return (
+                child.sizing.horizontal in ("fill", "auto"),
+                child.sizing.vertical in ("fill", "auto"),
+            )
+        if parent_kind == "constraint":
+            return (
+                resizes[0] and child.constraints.horizontal in ("leftright", "scale"),
+                resizes[1] and child.constraints.vertical in ("topbottom", "scale"),
+            )
+        return (False, False)
+
+    @staticmethod
+    def distributes(node: ir.Node) -> bool:
+        """space-between / around / evenly without a child that fills the main axis."""
+        layout = node.layout
+        if not isinstance(layout, ir.FlexLayout) or (layout.wrap and not _single_line(node)):
+            return False
+        if layout.justify_content not in DISTRIBUTED:
+            return False
+        column = layout.direction == "column"
+        managed = [c for c in node.children if not c.sizing.absolute and not c.style.hidden]
+        fills = any(
+            (c.sizing.vertical if column else c.sizing.horizontal) == "fill" for c in managed
+        )
+        return bool(managed) and not fills
+
+    def with_spacers(self, node: ir.Node, children: list[_Element]) -> list[_Element]:
+        """SPEC 5.1: growing Regions share the free space like the flex distribution."""
+        layout = node.layout
+        assert isinstance(layout, ir.FlexLayout)
+        column = layout.direction == "column"
+        gap = layout.row_gap if column else layout.column_gap
+        axis = "Height" if column else "Width"
+        grow = ("VBox.vgrow" if column else "HBox.hgrow", "ALWAYS")
+        region = self.use("javafx.scene.layout.Region")
+
+        def spacer(minimum: float, preferred: float) -> _Element:
+            return _Element(
+                region,
+                [
+                    (f"min{axis}", fmt(minimum)),
+                    (f"pref{axis}", fmt(preferred)),
+                    (f"max{axis}", "Infinity"),
+                    grow,
+                ],
+            )
+
+        mode = layout.justify_content
+        managed = [
+            i for i, c in enumerate(node.children) if not c.sizing.absolute and not c.style.hidden
+        ]
+        out: list[_Element] = []
+        for index, element in enumerate(children):
+            if index in managed:
+                position = managed.index(index)
+                if position == 0 and mode == "space-evenly":
+                    out.append(spacer(0, gap))
+                elif position == 0 and mode == "space-around":
+                    out.append(spacer(0, gap / 2))
+                elif position > 0 and mode == "space-around":
+                    out += [spacer(gap / 2, gap / 2), spacer(gap / 2, gap / 2)]
+                elif position > 0:
+                    out.append(spacer(gap, gap))
+            out.append(element)
+            if index == managed[-1]:
+                if mode == "space-evenly":
+                    out.append(spacer(0, gap))
+                elif mode == "space-around":
+                    out.append(spacer(0, gap / 2))
+        return out
+
+    def grid_cells(self, layout: ir.GridLayout) -> dict[str, ir.GridCell]:
+        return {node_id: cell for cell in layout.cells for node_id in cell.node_ids}
+
+    @staticmethod
+    def cell_alignment(layout: ir.GridLayout, cell: ir.GridCell) -> list[tuple[str, str]]:
+        """Penpot places an item at the start of its cell unless told otherwise."""
+        vertical = layout.align_items if cell.align_self == "auto" else cell.align_self
+        horizontal = layout.justify_items if cell.justify_self == "auto" else cell.justify_self
+        return [
+            ("GridPane.valignment", {"center": "CENTER", "end": "BOTTOM"}.get(vertical, "TOP")),
+            ("GridPane.halignment", {"center": "CENTER", "end": "RIGHT"}.get(horizontal, "LEFT")),
+        ]
+
+    def grid_constraints(
+        self, layout: ir.GridLayout, node: ir.Node, path: str, resizes: tuple[bool, bool]
+    ) -> list[str]:
         out = []
-        for tag, tracks, size in (
-            ("columnConstraints", layout.columns, "Width"),
-            ("rowConstraints", layout.rows, "Height"),
+        pad = layout.padding
+        for tag, tracks, size, inner, gap, fixed in (
+            (
+                "columnConstraints",
+                layout.columns,
+                "Width",
+                node.rect.width - pad.left - pad.right,
+                layout.column_gap,
+                not resizes[0],
+            ),
+            (
+                "rowConstraints",
+                layout.rows,
+                "Height",
+                node.rect.height - pad.top - pad.bottom,
+                layout.row_gap,
+                not resizes[1],
+            ),
         ):
             if not tracks:
                 continue
+            # Penpot: % of the inner size; JavaFX: % of the inner size minus the gaps
+            free = inner - gap * (len(tracks) - 1)
+            scale = inner / free if free > 0 else 1.0
+            if not fixed and sum(t.value for t in tracks if t.kind == "percent") * scale > 100.01:
+                self.note("grid yüzdeleri alana sığmıyor; orantılı küçültüldü", 5, path)
             cls = self.use(
                 "javafx.scene.layout.ColumnConstraints"
                 if size == "Width"
                 else "javafx.scene.layout.RowConstraints"
             )
             grow = "hgrow" if size == "Width" else "vgrow"
+            flex_total = sum(t.value for t in tracks if t.kind == "flex")
+            # only fr tracks: their weights become percentages; JavaFX has no fr unit
+            weighted = all(t.kind == "flex" for t in tracks) and flex_total > 0
+            if not weighted and len({t.value for t in tracks if t.kind == "flex"}) > 1:
+                self.note("grid'de farklı fr ağırlıkları eşit paylaştırıldı", 5, path)
             items = []
             for track in tracks:
                 if track.kind == "fixed":
                     v = fmt(track.value)
                     items.append(f'<{cls} min{size}="{v}" pref{size}="{v}" max{size}="{v}"/>')
+                elif track.kind == "percent" and fixed:
+                    # the grid never resizes on this axis: the track is the designed length
+                    v = fmt(track.value / 100 * inner)
+                    items.append(f'<{cls} min{size}="{v}" pref{size}="{v}" max{size}="{v}"/>')
                 elif track.kind == "percent":
-                    items.append(f'<{cls} percent{size}="{fmt(track.value)}"/>')
+                    items.append(f'<{cls} percent{size}="{fmt(track.value * scale)}"/>')
+                elif track.kind == "flex" and weighted:
+                    share = fmt(track.value / flex_total * 100)
+                    items.append(f'<{cls} percent{size}="{share}" {grow}="ALWAYS"/>')
                 elif track.kind == "flex":
                     items.append(f'<{cls} {grow}="ALWAYS"/>')
                 else:
@@ -330,7 +491,7 @@ class _ScreenWriter:
         return out
 
     def insets(self, tag: str, padding: ir.Padding) -> str:
-        if padding == ir.Padding():
+        if all(fmt(v) == "0" for v in (padding.top, padding.right, padding.bottom, padding.left)):
             return ""
         insets = self.use("javafx.geometry.Insets")
         return (
@@ -339,26 +500,89 @@ class _ScreenWriter:
         )
 
     def place(
-        self, element: _Element, node: ir.Node, parent: ir.Node, parent_kind: str, path: str
-    ) -> None:
+        self,
+        element: _Element,
+        node: ir.Node,
+        parent: ir.Node,
+        parent_kind: str,
+        path: str,
+        resizes: tuple[bool, bool],
+    ) -> _Element:
+        """Size and position inside the parent; may return a wrapper around the element."""
         sizing = node.sizing
         rect = node.rect
         is_shape = element.tag in ("SVGPath", "Ellipse")
-        if parent_kind in ("pane", "root") or sizing.absolute:
+        if parent_kind == "constraint" and not sizing.absolute:
+            h = node.constraints.horizontal or "left"
+            v = node.constraints.vertical or "top"
+            owner = self.use(f"{self.base_package}.ConstraintPane")
+            element.attrs.append(
+                (
+                    f"{owner}.frame",
+                    f"{fmt(rect.x)} {fmt(rect.y)} {fmt(rect.width)} {fmt(rect.height)}",
+                )
+            )
+            if h != "left":
+                element.attrs.append((f"{owner}.horizontal", h))
+            if v != "top":
+                element.attrs.append((f"{owner}.vertical", v))
+            if is_shape and (h in ("leftright", "scale") or v in ("topbottom", "scale")):
+                self.note(
+                    "vektör şekil kısıtla yeniden boyutlanmıyor, yalnızca yer değiştiriyor", 6, path
+                )
+            if not is_shape:
+                element.attrs += self.size_attrs(
+                    node,
+                    "stretch" if h in ("leftright", "scale") else "fix",
+                    "stretch" if v in ("topbottom", "scale") else "fix",
+                )
+            return element
+        if parent_kind in ("pane", "root", "constraint") or sizing.absolute:
             element.attrs += [("layoutX", fmt(rect.x)), ("layoutY", fmt(rect.y))]
-            if sizing.absolute and parent_kind not in ("pane", "root"):
+            if sizing.absolute and parent_kind not in ("pane", "root", "constraint"):
                 element.attrs.append(("managed", "false"))
             if not is_shape:
                 element.attrs += self.size_attrs(node, "fix", "fix")
-            return
+            return element
+        if node.rotation:
+            # Penpot lays out the rotated outline; a Group's bounds include its child's rotation
+            if not is_shape:
+                element.attrs += self.size_attrs(node, "fix", "fix")
+            element = self.wrap(element, self.use("javafx.scene.Group"), [])
+            return self.place_in_box(element, node, parent, parent_kind, path, "fix", "fix")
         if is_shape:
-            return
+            # a JavaFX shape's layout bounds include its stroke; Penpot's do not
+            element = self.wrap(element, self.use("javafx.scene.layout.Pane"), [])
+            element.attrs += self.size_attrs(node, "fix", "fix")
+            return self.place_in_box(element, node, parent, parent_kind, path, "fix", "fix")
         horizontal, vertical = sizing.horizontal, sizing.vertical
         if node.text is not None and node.text.grow == "auto-width":
             horizontal = vertical = "auto"
         elif node.text is not None and node.text.grow == "auto-height":
             vertical = "auto"
         element.attrs += self.size_attrs(node, horizontal, vertical)
+        for attr, value in (
+            ("minWidth", sizing.min_width),
+            ("maxWidth", sizing.max_width),
+            ("minHeight", sizing.min_height),
+            ("maxHeight", sizing.max_height),
+        ):
+            if value is not None:
+                element.attrs = [(k, v) for k, v in element.attrs if k != attr]
+                element.attrs.append((attr, fmt(value)))
+        return self.place_in_box(element, node, parent, parent_kind, path, horizontal, vertical)
+
+    def place_in_box(
+        self,
+        element: _Element,
+        node: ir.Node,
+        parent: ir.Node,
+        parent_kind: str,
+        path: str,
+        horizontal: str,
+        vertical: str,
+    ) -> _Element:
+        sizing = node.sizing
         if parent_kind == "hbox" and horizontal == "fill":
             element.attrs.append(("HBox.hgrow", "ALWAYS"))
         if parent_kind == "vbox" and vertical == "fill":
@@ -373,19 +597,53 @@ class _ScreenWriter:
                 parent_kind
             ]
             element.text_children.insert(0, self.insets(f"{owner}.margin", sizing.margin))
-        if sizing.align_self and parent_kind in ("hbox", "vbox"):
-            self.note("align-self öğe hizası", 5, path)
-        for attr, value in (
-            ("minWidth", sizing.min_width),
-            ("maxWidth", sizing.max_width),
-            ("minHeight", sizing.min_height),
-            ("maxHeight", sizing.max_height),
+        layout = parent.layout
+        if (
+            parent_kind in ("hbox", "vbox")
+            and isinstance(layout, ir.FlexLayout)
+            and sizing.align_self
+            and sizing.align_self != layout.align_items
         ):
-            if value is not None:
-                element.attrs = [(k, v) for k, v in element.attrs if k != attr]
-                element.attrs.append((attr, fmt(value)))
+            cross = horizontal if parent_kind == "vbox" else vertical
+            if sizing.align_self == "stretch":
+                axis = "Width" if parent_kind == "vbox" else "Height"
+                element.attrs = [(k, v) for k, v in element.attrs if k != f"max{axis}"]
+                element.attrs.append((f"max{axis}", "Infinity"))
+            elif cross != "fill":
+                element = self.align_self(element, parent_kind, sizing.align_self)
+        return element
+
+    def align_self(self, element: _Element, parent_kind: str, align: str) -> _Element:
+        """JavaFX boxes align all children alike: one child goes into an aligned wrapper."""
+        if parent_kind == "vbox":
+            tag = self.use("javafx.scene.layout.HBox")
+            position = {"start": "TOP_LEFT", "center": "TOP_CENTER", "end": "TOP_RIGHT"}[align]
+            attrs = [("alignment", position), ("maxWidth", "Infinity")]
+        else:
+            tag = self.use("javafx.scene.layout.VBox")
+            position = {"start": "TOP_LEFT", "center": "CENTER_LEFT", "end": "BOTTOM_LEFT"}[align]
+            attrs = [("alignment", position), ("maxHeight", "Infinity")]
+        return self.wrap(element, tag, [*attrs, ("pickOnBounds", "false")])
+
+    @staticmethod
+    def wrap(element: _Element, tag: str, attrs: list[tuple[str, str]]) -> _Element:
+        """Puts `element` into a new container that takes over its parent constraints."""
+        owned = ("HBox.", "VBox.", "GridPane.", "FlowPane.")
+        moved = [(k, v) for k, v in element.attrs if k.startswith(owned)]
+        element.attrs = [(k, v) for k, v in element.attrs if not k.startswith(owned)]
+        margins = [
+            t for t in element.text_children if t.startswith(tuple(f"<{o}margin" for o in owned))
+        ]
+        element.text_children = [t for t in element.text_children if t not in margins]
+        if any(k in ("visible", "managed") for k, _ in element.attrs):
+            moved += [(k, v) for k, v in element.attrs if k in ("visible", "managed")]
+        wrapper = _Element(tag, [*attrs, *moved], [element], margins)
+        return wrapper
 
     def size_attrs(self, node: ir.Node, horizontal: str, vertical: str) -> list[tuple[str, str]]:
+        """fix: exactly the designed size; fill: grows and may shrink to 0 like Penpot
+        (content overflows rather than pushing the parent); auto: hugs the content;
+        stretch: a constraint resizes it, never below what its content needs."""
         attrs: list[tuple[str, str]] = []
         for axis, mode, value in (
             ("Width", horizontal, node.rect.width),
@@ -398,7 +656,16 @@ class _ScreenWriter:
                     (f"max{axis}", USE_PREF),
                 ]
             elif mode == "fill":
+                attrs += [
+                    (f"min{axis}", "0"),
+                    (f"pref{axis}", fmt(value)),
+                    (f"max{axis}", "Infinity"),
+                ]
+            elif mode == "stretch":
+                # set by a constraint: may shrink down to what its own content needs
                 attrs += [(f"pref{axis}", fmt(value)), (f"max{axis}", "Infinity")]
+            elif mode == "auto":
+                attrs += [(f"min{axis}", USE_PREF), (f"max{axis}", USE_PREF)]
         return attrs
 
     # -- leaves --------------------------------------------------------------------------
@@ -685,6 +952,71 @@ class _ScreenWriter:
             lines.append("}")
             lines.append("")
         return "\n".join(lines)
+
+
+def _border_inset(style: ir.Style) -> float:
+    """How far a JavaFX border pushes the content in; Penpot strokes never move children."""
+    if not style.strokes:
+        return 0.0
+    stroke = style.strokes[-1]
+    if first_color(stroke.fill) is None:
+        return 0.0
+    return {"inner": stroke.width, "center": stroke.width / 2}.get(stroke.alignment, 0.0)
+
+
+def _shrink(padding: ir.Padding, by: float) -> ir.Padding:
+    if not by:
+        return padding
+    return ir.Padding(
+        max(0.0, padding.top - by),
+        max(0.0, padding.right - by),
+        max(0.0, padding.bottom - by),
+        max(0.0, padding.left - by),
+    )
+
+
+def _fractional(node: ir.Node) -> bool:
+    return any(
+        abs(v - round(v)) > 0.01
+        for c in node.children
+        if not c.sizing.absolute
+        for v in (c.rect.width, c.rect.height)
+    )
+
+
+def _single_line(node: ir.Node) -> bool:
+    """A wrapping flex whose items need a FlowPane: they use a fill item or a distribution,
+    which FlowPane cannot do, and they fit on one line at the designed size."""
+    layout = node.layout
+    assert isinstance(layout, ir.FlexLayout)
+    column = layout.direction == "column"
+    items = [c for c in node.children if not c.sizing.absolute and not c.style.hidden]
+    if not items:
+        return False
+    fills = any((c.sizing.vertical if column else c.sizing.horizontal) == "fill" for c in items)
+    if not fills and layout.justify_content not in DISTRIBUTED:
+        return False
+    pad = layout.padding
+    if column:
+        room = node.rect.height - pad.top - pad.bottom
+        used = sum(c.rect.height for c in items) + layout.row_gap * (len(items) - 1)
+    else:
+        room = node.rect.width - pad.left - pad.right
+        used = sum(c.rect.width for c in items) + layout.column_gap * (len(items) - 1)
+    return used <= room + 0.5
+
+
+def _overflows(node: ir.Node) -> bool:
+    """A child reaches outside the board, so clipping changes what is seen."""
+    w, h = node.rect.width, node.rect.height
+    return any(
+        c.rect.x < -0.5
+        or c.rect.y < -0.5
+        or c.rect.x + c.rect.width > w + 0.5
+        or c.rect.y + c.rect.height > h + 0.5
+        for c in node.children
+        if not c.style.hidden
+    )
 
 
 def _text_of(node: ir.Node) -> ir.Node | None:

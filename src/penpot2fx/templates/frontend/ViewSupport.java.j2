@@ -12,6 +12,8 @@ import javafx.scene.Node;
 import javafx.scene.control.Toggle;
 import javafx.scene.control.ToggleGroup;
 import javafx.scene.image.Image;
+import javafx.scene.layout.Region;
+import javafx.scene.shape.Rectangle;
 
 /** Small helpers used by the generated views. */
 public final class ViewSupport {
@@ -64,5 +66,27 @@ public final class ViewSupport {
         if (value != null) {
             node.pseudoClassStateChanged(PseudoClass.getPseudoClass(pseudoClassName(value)), active);
         }
+    }
+
+    /**
+     * FXML: {@code ViewSupport.clipToBounds="true"} clips a container to its current size, as a
+     * Penpot board without "show content" does.
+     */
+    public static void setClipToBounds(Node node, boolean clip) {
+        if (!clip) {
+            node.setClip(null);
+            return;
+        }
+        if (node instanceof Region) {
+            Region region = (Region) node;
+            Rectangle rectangle = new Rectangle();
+            rectangle.widthProperty().bind(region.widthProperty());
+            rectangle.heightProperty().bind(region.heightProperty());
+            region.setClip(rectangle);
+        }
+    }
+
+    public static boolean getClipToBounds(Node node) {
+        return node.getClip() != null;
     }
 }

@@ -1183,3 +1183,211 @@ screens:
         kind: command
         request: [setpoint]
 """
+
+
+LAB_SIZE = (600.0, 400.0)
+
+
+def build_layout_lab(builder: DesignBuilder | None = None) -> tuple[DesignBuilder, dict[str, str]]:
+    """Stage 5: one screen with every layout rule and no text (fonts do not change sizes).
+
+    Returns the builder and the shape ids by name; tests/test_layout.py computes where each
+    shape must be for a window size.
+    """
+    b = builder or DesignBuilder()
+    f = b.file("Layout lab")
+    page = b.page(f, "Screens")
+    ids: dict[str, str] = {}
+    fill = [{"fillColor": "#CBD5E1", "fillOpacity": 1}]
+    dark = [{"fillColor": "#334155", "fillOpacity": 1}]
+    w, h = LAB_SIZE
+    root = ids["root"] = b.add(page, "frame", "screen:Lab", x=0, y=0, w=w, h=h, fills=WHITE)
+    # flex row, space-between, centered across; stretches with the window
+    bar = ids["bar"] = b.add(
+        page,
+        "frame",
+        "bar",
+        root,
+        x=0,
+        y=0,
+        w=w,
+        h=60,
+        fills=fill,
+        constraintsH="leftright",
+        constraintsV="top",
+        **_flex("row", 0, 10, layoutJustifyContent="space-between", layoutAlignItems="center"),
+    )
+    for i, name in enumerate(("bar1", "bar2", "bar3")):
+        ids[name] = b.add(page, "rect", name, bar, x=10 + i * 270, y=10, w=40, h=40, fills=dark)
+    # flex column: a filling item and one aligned on its own (align-self)
+    side = ids["side"] = b.add(
+        page,
+        "frame",
+        "side",
+        root,
+        x=0,
+        y=60,
+        w=100,
+        h=340,
+        fills=fill,
+        constraintsH="left",
+        constraintsV="topbottom",
+        **_flex("column", 10, 10, layoutAlignItems="start"),
+    )
+    ids["fillbar"] = b.add(
+        page,
+        "rect",
+        "fillbar",
+        side,
+        x=10,
+        y=70,
+        w=80,
+        h=30,
+        fills=dark,
+        layoutItemHSizing="fill",
+    )
+    ids["selfend"] = b.add(
+        page,
+        "rect",
+        "selfend",
+        side,
+        x=50,
+        y=110,
+        w=40,
+        h=40,
+        fills=dark,
+        layoutItemAlignSelf="end",
+    )
+    # space-evenly with three fixed items
+    ids["even"] = even = b.add(
+        page,
+        "frame",
+        "even",
+        side,
+        x=10,
+        y=160,
+        w=80,
+        h=20,
+        fills=WHITE,
+        **_flex("row", 0, 0, layoutJustifyContent="space-evenly"),
+    )
+    for i, name in enumerate(("even1", "even2", "even3")):
+        # space-evenly: (80 - 3 * 10) / 4 = 12.5 before, between and after the items
+        ids[name] = b.add(
+            page, "rect", name, even, x=22.5 + i * 22.5, y=160, w=10, h=10, fills=dark
+        )
+    # grid: 1fr 2fr columns, one fixed and one flexible row; stretches both ways
+    grid = ids["grid"] = b.add(
+        page,
+        "frame",
+        "grid",
+        root,
+        x=100,
+        y=60,
+        w=500,
+        h=340,
+        constraintsH="leftright",
+        constraintsV="topbottom",
+        layout="grid",
+        layoutGridColumns=[{"type": "flex", "value": 1}, {"type": "flex", "value": 2}],
+        layoutGridRows=[{"type": "fixed", "value": 100}, {"type": "flex", "value": 1}],
+        layoutGap={"rowGap": 0, "columnGap": 0},
+        layoutPadding={"p1": 0, "p2": 0, "p3": 0, "p4": 0},
+        layoutGridCells={},
+    )
+    cells: dict[str, dict[str, Any]] = {}
+    w3 = 500 / 3
+    for name, (row, col, x, y, cw, ch) in {
+        "cell11": (1, 1, 100, 60, w3, 100),
+        "cell12": (1, 2, 100 + w3, 60, 2 * w3, 100),
+        "cell21": (2, 1, 100, 160, w3, 240),
+    }.items():
+        sid = ids[name] = b.add(
+            page,
+            "rect",
+            name,
+            grid,
+            x=x,
+            y=y,
+            w=cw,
+            h=ch,
+            fills=dark if col == 1 else fill,
+            layoutItemHSizing="fill",
+            layoutItemVSizing="fill",
+        )
+        cell_id = b.new_id()
+        cells[cell_id] = {
+            "id": cell_id,
+            "row": row,
+            "column": col,
+            "rowSpan": 1,
+            "columnSpan": 1,
+            "position": "manual",
+            "alignSelf": "auto",
+            "justifySelf": "auto",
+            "shapes": [sid],
+        }
+    # a fixed item in a big cell: Penpot puts it at the start of the cell
+    sid = ids["cell22"] = b.add(
+        page, "rect", "cell22", grid, x=100 + w3, y=160, w=50, h=50, fills=dark
+    )
+    cell_id = b.new_id()
+    cells[cell_id] = {
+        "id": cell_id,
+        "row": 2,
+        "column": 2,
+        "rowSpan": 1,
+        "columnSpan": 1,
+        "position": "manual",
+        "alignSelf": "auto",
+        "justifySelf": "auto",
+        "shapes": [sid],
+    }
+    page.shapes[grid]["layoutGridCells"] = cells
+    # constraints on the board itself
+    ids["corner"] = b.add(
+        page,
+        "rect",
+        "corner",
+        root,
+        x=550,
+        y=350,
+        w=40,
+        h=40,
+        fills=dark,
+        constraintsH="right",
+        constraintsV="bottom",
+    )
+    ids["dot"] = b.add(
+        page,
+        "rect",
+        "dot",
+        root,
+        x=290,
+        y=370,
+        w=20,
+        h=20,
+        fills=dark,
+        constraintsH="center",
+        constraintsV="bottom",
+    )
+    ids["stripe"] = b.add(
+        page,
+        "rect",
+        "stripe",
+        root,
+        x=150,
+        y=385,
+        w=300,
+        h=10,
+        fills=dark,
+        constraintsH="scale",
+        constraintsV="bottom",
+    )
+    return b, ids
+
+
+LAB_YAML = """\
+project:
+  package: com.example.lab
+"""

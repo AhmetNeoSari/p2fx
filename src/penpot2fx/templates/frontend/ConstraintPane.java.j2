@@ -1,0 +1,177 @@
+// {{ note }}
+package {{ p.frontend }};
+
+import javafx.scene.Node;
+import javafx.scene.layout.Pane;
+
+/**
+ * A board without layout: children keep the Penpot constraints when the board is resized
+ * (SPEC 5.1). Horizontal: left, right, leftright, center, scale; vertical: top, bottom,
+ * topbottom, center, scale. {@code frame} is the child's designed box "x y width height".
+ */
+public class ConstraintPane extends Pane {
+    private static final String FRAME = "p2fx-constraint-frame";
+    private static final String HORIZONTAL = "p2fx-constraint-horizontal";
+    private static final String VERTICAL = "p2fx-constraint-vertical";
+
+    private double designWidth;
+    private double designHeight;
+
+    public double getDesignWidth() {
+        return designWidth;
+    }
+
+    public void setDesignWidth(double value) {
+        designWidth = value;
+        requestLayout();
+    }
+
+    public double getDesignHeight() {
+        return designHeight;
+    }
+
+    public void setDesignHeight(double value) {
+        designHeight = value;
+        requestLayout();
+    }
+
+    public static void setFrame(Node node, String frame) {
+        String[] parts = frame.trim().split("\\s+");
+        double[] box = new double[4];
+        for (int i = 0; i < box.length && i < parts.length; i++) {
+            box[i] = Double.parseDouble(parts[i]);
+        }
+        node.getProperties().put(FRAME, box);
+        if (node.getParent() != null) {
+            node.getParent().requestLayout();
+        }
+    }
+
+    public static String getFrame(Node node) {
+        double[] box = frame(node);
+        return box == null ? null : box[0] + " " + box[1] + " " + box[2] + " " + box[3];
+    }
+
+    public static void setHorizontal(Node node, String constraint) {
+        node.getProperties().put(HORIZONTAL, constraint);
+    }
+
+    public static String getHorizontal(Node node) {
+        Object value = node.getProperties().get(HORIZONTAL);
+        return value == null ? "left" : value.toString();
+    }
+
+    public static void setVertical(Node node, String constraint) {
+        node.getProperties().put(VERTICAL, constraint);
+    }
+
+    public static String getVertical(Node node) {
+        Object value = node.getProperties().get(VERTICAL);
+        return value == null ? "top" : value.toString();
+    }
+
+    private static double[] frame(Node node) {
+        Object value = node.getProperties().get(FRAME);
+        return value instanceof double[] ? (double[]) value : null;
+    }
+
+    /** Position and size on one axis: {start, size}. */
+    static double[] axis(String constraint, double start, double size, double design, double actual) {
+        double delta = actual - design;
+        switch (constraint) {
+            case "right":
+            case "bottom":
+                return new double[] {start + delta, size};
+            case "leftright":
+            case "topbottom":
+                return new double[] {start, Math.max(0, size + delta)};
+            case "center":
+                return new double[] {start + delta / 2, size};
+            case "scale":
+                double factor = design > 0 ? actual / design : 1;
+                return new double[] {start * factor, size * factor};
+            default:
+                return new double[] {start, size};
+        }
+    }
+
+    @Override
+    protected void layoutChildren() {
+        double width = getWidth();
+        double height = getHeight();
+        for (Node child : getManagedChildren()) {
+            double[] box = frame(child);
+            if (box == null) {
+                child.autosize();
+                continue;
+            }
+            double[] x = axis(getHorizontal(child), box[0], box[2], designWidth, width);
+            double[] y = axis(getVertical(child), box[1], box[3], designHeight, height);
+            if (child.isResizable()) {
+                child.resizeRelocate(snapPositionX(x[0]), snapPositionY(y[0]), x[1], y[1]);
+            } else {
+                // vector shapes keep their size; their path starts at the node origin
+                child.setLayoutX(x[0]);
+                child.setLayoutY(y[0]);
+            }
+        }
+    }
+
+    @Override
+    protected double computePrefWidth(double height) {
+        return designWidth;
+    }
+
+    @Override
+    protected double computePrefHeight(double width) {
+        return designHeight;
+    }
+
+    @Override
+    protected double computeMinWidth(double height) {
+        double min = 0;
+        for (Node child : getManagedChildren()) {
+            double[] box = frame(child);
+            if (box != null) {
+                double least = child.isResizable() ? child.minWidth(-1) : box[2];
+                min = Math.max(min, minExtent(getHorizontal(child), box[0], box[2], least, designWidth));
+            }
+        }
+        return min;
+    }
+
+    @Override
+    protected double computeMinHeight(double width) {
+        double min = 0;
+        for (Node child : getManagedChildren()) {
+            double[] box = frame(child);
+            if (box != null) {
+                double least = child.isResizable() ? child.minHeight(-1) : box[3];
+                min = Math.max(min, minExtent(getVertical(child), box[1], box[3], least, designHeight));
+            }
+        }
+        return min;
+    }
+
+    /**
+     * Smallest board size on one axis that keeps the child inside; {@code least} is the
+     * child's own minimum size, which bounds a child that stretches with the board.
+     */
+    static double minExtent(String constraint, double start, double size, double least, double design) {
+        double after = design - start - size;
+        switch (constraint) {
+            case "right":
+            case "bottom":
+                return size + after;
+            case "leftright":
+            case "topbottom":
+                return start + Math.max(0, least) + after;
+            case "center":
+                return design - 2 * Math.min(start, after);
+            case "scale":
+                return size > 0 ? Math.max(0, least) * design / size : 0;
+            default:
+                return start + size;
+        }
+    }
+}
