@@ -19,6 +19,7 @@ public abstract class {{ s.name }}ViewModelBase extends ScreenViewModel {
 {% endfor %}
 {% if s.load %}
     private final ReadOnlyBooleanWrapper loadRunning = new ReadOnlyBooleanWrapper(this, "loadRunning", false);
+    private final ReadOnlyStringWrapper loadError = new ReadOnlyStringWrapper(this, "loadError", "");
 {% endif %}
 {% for prop in s.stream_properties %}
     private final Coalescer<{{ prop.value_type.boxed }}> {{ prop.feed }};
@@ -137,7 +138,7 @@ public abstract class {{ s.name }}ViewModelBase extends ScreenViewModel {
         }
 {% endif %}
 {% if s.load %}
-        call(() -> api.load(), loadRunning, {{ "this::fill" if s.load_fills else "this::onLoad" }}, this::onLoadFailure);
+        startLoad();
 {% endif %}
     }
 {% if s.listener %}
@@ -154,6 +155,28 @@ public abstract class {{ s.name }}ViewModelBase extends ScreenViewModel {
 
     public final ReadOnlyBooleanProperty loadRunningProperty() {
         return loadRunning.getReadOnlyProperty();
+    }
+
+    /** Why the last load failed; empty while it runs and after it succeeded. */
+    public final ReadOnlyStringProperty loadErrorProperty() {
+        return loadError.getReadOnlyProperty();
+    }
+
+    /** Loads the screen's data again, for example from a refresh button. */
+    public final void reload() {
+        if (isActive() && !loadRunning.get()) {
+            startLoad();
+        }
+    }
+
+    private void startLoad() {
+        loadError.set("");
+        call(() -> api.load(), loadRunning, {{ "this::fill" if s.load_fills else "this::onLoad" }}, this::failLoad);
+    }
+
+    private void failLoad(Throwable error) {
+        loadError.set(describe(error));
+        onLoadFailure(error);
     }
 
 {% if s.load_fills %}

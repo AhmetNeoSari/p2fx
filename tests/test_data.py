@@ -255,3 +255,57 @@ def test_the_mock_fills_the_table_and_the_list(tmp_path: Path, jdk: Path) -> Non
         "REQUEST Manuel Ankara",
         "SELECTED 1",
     ]
+
+
+def test_loading_empty_and_failed_states_are_generated(generated: Path) -> None:
+    frontend = generated / "frontend/src/main/generated/com/example/data/frontend/orders"
+    vm = (frontend / "OrdersViewModelBase.java").read_text(encoding="utf-8")
+    assert "public final ReadOnlyStringProperty loadErrorProperty()" in vm
+    assert "public final void reload()" in vm
+    view = (frontend / "OrdersViewBase.java").read_text(encoding="utf-8")
+    assert (
+        "ViewSupport.placeholder(orders, viewModel.loadRunningProperty(), "
+        "viewModel.loadErrorProperty(), resources);"
+    ) in view
+    resources = generated / "frontend/src/main/generated-resources/com/example/data/frontend"
+    messages = (resources / "messages.properties").read_text(encoding="utf-8")
+    assert "rows.empty=Kayıt yok" in messages
+    assert "#orders .p2fx-placeholder" in (resources / "orders/orders.css").read_text("utf-8")
+    mock = (
+        generated / "mock-backend/src/main/generated/com/example/data/mock/MockOrdersApi.java"
+    ).read_text(encoding="utf-8")
+    assert 'MockSupport.rows("Orders", "load", Arrays.asList(' in mock
+
+
+@pytest.mark.java
+@pytest.mark.slow
+def test_every_state_shows_without_a_backend(tmp_path: Path, jdk: Path) -> None:  # noqa: F811
+    builder, _ = build_data()
+    design = builder.write_v1(tmp_path / "data.penpot")
+    classpath = _generate_and_build(
+        jdk, design, tmp_path / "data", DATA_YAML, extra=("DataCheck.java",)
+    )
+
+    def run(prop: str) -> list[str]:
+        out = _run(jdk, classpath, "DataCheck", str(tmp_path / "s.png"), "states", props=(prop,))
+        return [line for line in out.splitlines() if line.split(" ")[0].isupper()]
+
+    loading = [
+        "PLACEHOLDER orders Yükleniyor… [loading] shown=true",
+        "PLACEHOLDER alerts Yükleniyor… [loading] shown=true",
+    ]
+    assert run("-Dapp.mock.empty=load") == [
+        *loading,
+        "PLACEHOLDER orders Kayıt yok [] shown=true",
+        "PLACEHOLDER alerts Kayıt yok [] shown=true",
+        "ERROR ",
+        "RELOADED 3 2 error=true",
+    ]
+    failure = "Mock failure: Orders.load (-Dapp.mock.fail)"
+    assert run("-Dapp.mock.fail=load") == [
+        *loading,
+        f"PLACEHOLDER orders Yüklenemedi: {failure} [failed] shown=true",
+        f"PLACEHOLDER alerts Yüklenemedi: {failure} [failed] shown=true",
+        f"ERROR {failure}",
+        "RELOADED 3 2 error=true",  # reload() after the failure
+    ]

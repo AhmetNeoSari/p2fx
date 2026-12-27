@@ -1215,6 +1215,7 @@ class _ScreenWriter:
                 [("-fx-background-color", SELECTED_ROW)],
             )
         )
+        self.placeholder_rule(selector, data[0] if data else node, path)
 
     def list_rows(
         self, node: ir.Node, control: JControl, collection: ir.Collection, path: str
@@ -1248,9 +1249,21 @@ class _ScreenWriter:
             (f"{selector} .list-cell:filled:selected", [("-fx-background-color", SELECTED_ROW)])
         )
         template = next((n for n in node.children if n.id == collection.template_id), None)
+        self.placeholder_rule(selector, template or node, path)
         if template is None:
             return
         self.cells[name] = self.cell_document(template, collection, f"{path}/{template.name}")
+
+    def placeholder_rule(self, selector: str, row: ir.Node, path: str) -> None:
+        """The text an empty list or table shows: like its rows' text, dimmed."""
+        text = next((n for n in row.walk() if n.text is not None), None)
+        font = self.font_props(text, path) if text is not None else []
+        self.rules.append(
+            (
+                f"{selector} .p2fx-placeholder",
+                [*[p for p in font if p[0] != "-fx-text-alignment"], ("-fx-opacity", "0.6")],
+            )
+        )
 
     def cell_document(self, template: ir.Node, collection: ir.Collection, path: str) -> str:
         """A list's row template: drawn like the screen, styled by the screen's CSS; the

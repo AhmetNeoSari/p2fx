@@ -749,7 +749,18 @@ class _Builder:
         vm = f"{js.name}ViewModelBase"
         api_members = {"subscribe": "canlı değer aboneliği", "load": "ekran yükleme"}
         if js.load:
-            for member in ("load", "loadRunning", "loadRunningProperty", "onLoad", "onLoadFailure"):
+            for member in (
+                "load",
+                "loadRunning",
+                "loadRunningProperty",
+                "loadError",
+                "loadErrorProperty",
+                "reload",
+                "startLoad",
+                "failLoad",
+                "onLoad",
+                "onLoadFailure",
+            ):
                 claim(member, "ekran yükleme (load)", frozenset(), vm)
         for action in js.actions:
             if action.calls_backend and action.method in api_members:

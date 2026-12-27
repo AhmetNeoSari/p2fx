@@ -427,6 +427,13 @@ class _Generator:
                     "javafx.beans.property.ReadOnlyBooleanWrapper",
                 }
             )
+        if s.load:
+            names.update(
+                {
+                    "javafx.beans.property.ReadOnlyStringProperty",
+                    "javafx.beans.property.ReadOnlyStringWrapper",
+                }
+            )
         for prop in s.properties:
             names.update(prop.value_type.imports)
             if prop.collection:
@@ -566,6 +573,11 @@ class _Generator:
         collection = spec.collection
         if collection is None:
             return lines
+        if s.load and collection.source:
+            states = "viewModel.loadRunningProperty(), viewModel.loadErrorProperty()"
+        else:
+            states = "null, null"
+        lines.append(f"ViewSupport.placeholder({n}, {states}, resources);")
         item = prop.value_type
         imports.update(item.imports)
 
@@ -637,6 +649,10 @@ class _Generator:
     def messages_file(self) -> str:
         entries = {
             "error.notImplemented": "Henüz uygulanmadı: {0}",
+            # what an empty list or table shows (ViewSupport.placeholder)
+            "rows.loading": "Yükleniyor…",
+            "rows.empty": "Kayıt yok",
+            "rows.failed": "Yüklenemedi: {0}",
             **{f"screen.{s.css_name}.title": s.screen.name for s in self.p.navigable},
             **self.messages,
         }
@@ -691,7 +707,9 @@ class _Generator:
         args = ", ".join(self.sample(f.type, f.name, imports, depth + 1) for f in cls.fields)
         return f"new {cls.name}({args})"
 
-    def sample_rows(self, spec: ir.FieldSpec, list_type: JType, imports: set[str]) -> str:
+    def sample_rows(
+        self, screen: str, spec: ir.FieldSpec, list_type: JType, imports: set[str]
+    ) -> str:
         """The rows a mock load answers for a collection: the design's sample rows, or three
         made-up ones when the design shows none (ADR-014)."""
         collection = spec.collection
@@ -717,7 +735,10 @@ class _Generator:
             ]
             values.append(f"new {cls.name}({', '.join(args)})")
         imports.add("java.util.Arrays")
-        return "Arrays.asList(\n                " + ",\n                ".join(values) + ")"
+        listed = (
+            "Arrays.asList(\n                    " + ",\n                    ".join(values) + ")"
+        )
+        return f'MockSupport.rows({java_string(screen)}, "load", {listed})'
 
     def mock(self) -> None:
         p = self.p
@@ -766,7 +787,7 @@ class _Generator:
                 if spec.collection is not None and spec.collection.source
             }
             samples = ", ".join(
-                self.sample_rows(sources[f.name], f.type, imports)
+                self.sample_rows(s.name, sources[f.name], f.type, imports)
                 if f.name in sources
                 else self.sample(f.type, f.name, imports)
                 for f in s.load.fields

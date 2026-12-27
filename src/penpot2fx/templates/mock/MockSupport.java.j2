@@ -1,6 +1,8 @@
 // {{ note }}
 package {{ p.mock }};
 
+import java.util.Collections;
+import java.util.List;
 import java.util.Random;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -12,12 +14,14 @@ import java.util.function.Supplier;
 
 /**
  * Timing and failure switches of the mock backend:
- * {@code -Dapp.mock.delay=400} (milliseconds) and
- * {@code -Dapp.mock.fail=login,ControlPanel.apply} (action names, or * for all).
+ * {@code -Dapp.mock.delay=400} (milliseconds),
+ * {@code -Dapp.mock.fail=login,ControlPanel.apply} (action names, or * for all) and
+ * {@code -Dapp.mock.empty=load} (answers of these actions have empty lists).
  */
 public final class MockSupport {
     public static final String DELAY = "app.mock.delay";
     public static final String FAIL = "app.mock.fail";
+    public static final String EMPTY = "app.mock.empty";
 
     private static final ScheduledExecutorService TIMER = Executors.newSingleThreadScheduledExecutor(task -> {
         Thread thread = new Thread(task, "p2fx-mock");
@@ -33,7 +37,16 @@ public final class MockSupport {
     }
 
     public static boolean shouldFail(String screen, String action) {
-        for (String item : System.getProperty(FAIL, "").split(",")) {
+        return listed(FAIL, screen, action);
+    }
+
+    /** The sample rows, or none when the action is listed in app.mock.empty. */
+    public static <T> List<T> rows(String screen, String action, List<T> rows) {
+        return listed(EMPTY, screen, action) ? Collections.<T>emptyList() : rows;
+    }
+
+    private static boolean listed(String property, String screen, String action) {
+        for (String item : System.getProperty(property, "").split(",")) {
             String name = item.trim();
             if (name.equals("*") || name.equals(action) || name.equals(screen + "." + action)) {
                 return true;

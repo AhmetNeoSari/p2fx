@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.URL;
+import java.text.MessageFormat;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -24,6 +25,8 @@ import javafx.fxml.FXMLLoader;
 import javafx.geometry.Insets;
 import javafx.geometry.Orientation;
 import javafx.scene.Node;
+import javafx.scene.control.Control;
+import javafx.scene.control.Label;
 import javafx.scene.control.Labeled;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
@@ -184,6 +187,56 @@ public final class ViewSupport {
                 fit.run();
             }
         });
+    }
+
+    /**
+     * What an empty list or table shows: the loading text while {@code loading} is true, the
+     * failure while {@code error} is not empty, otherwise the empty text (messages rows.*).
+     * The label has style class p2fx-placeholder and pseudo-class :loading or :failed.
+     * {@code loading} and {@code error} may be null for data that is not loaded.
+     */
+    public static void placeholder(Control control, ObservableValue<Boolean> loading,
+            ObservableValue<String> error, ResourceBundle resources) {
+        Label label = new Label();
+        label.getStyleClass().add("p2fx-placeholder");
+        label.setWrapText(true);
+        String loadingText = message(resources, "rows.loading", "Loading...");
+        String emptyText = message(resources, "rows.empty", "No rows");
+        String failedText = message(resources, "rows.failed", "Failed: {0}");
+        List<javafx.beans.Observable> sources = new ArrayList<>();
+        if (loading != null) {
+            sources.add(loading);
+        }
+        if (error != null) {
+            sources.add(error);
+        }
+        label.textProperty().bind(Bindings.createStringBinding(() -> {
+            if (error != null && error.getValue() != null && !error.getValue().isEmpty()) {
+                return MessageFormat.format(failedText, error.getValue());
+            }
+            if (loading != null && Boolean.TRUE.equals(loading.getValue())) {
+                return loadingText;
+            }
+            return emptyText;
+        }, sources.toArray(new javafx.beans.Observable[0])));
+        if (loading != null) {
+            bindFlag(label, "loading", loading);
+        }
+        if (error != null) {
+            PseudoClass failed = PseudoClass.getPseudoClass("failed");
+            error.addListener((observable, before, now) ->
+                    label.pseudoClassStateChanged(failed, now != null && !now.isEmpty()));
+            label.pseudoClassStateChanged(failed, error.getValue() != null && !error.getValue().isEmpty());
+        }
+        if (control instanceof TableView) {
+            ((TableView<?>) control).setPlaceholder(label);
+        } else if (control instanceof ListView) {
+            ((ListView<?>) control).setPlaceholder(label);
+        }
+    }
+
+    private static String message(ResourceBundle resources, String key, String fallback) {
+        return resources != null && resources.containsKey(key) ? resources.getString(key) : fallback;
     }
 
     /** Puts {@code value} into a text node of a row template (Label, Text or TextFlow). */

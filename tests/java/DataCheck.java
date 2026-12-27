@@ -1,5 +1,7 @@
 // Test program (not generated): Stage 9 data in the generated application.
-// Usage: DataCheck <snapshot.png>   (design: tests/penpot_factory.build_data)
+// Usage: DataCheck <snapshot.png> [states]   (design: tests/penpot_factory.build_data)
+// "states": prints the placeholders while loading and after it (run with
+// -Dapp.mock.empty=load or -Dapp.mock.fail=load), then reloads without the failure.
 // Opens the Orders screen with the mock backend, waits for the load and prints:
 //   LOADING <true|false>                 whether the load is still running
 //   TABLE <rows> | <column titles>       ROW <cells of one row, | between>
@@ -35,7 +37,11 @@ public final class DataCheck {
 
     public static void main(String[] args) throws Exception {
         try {
-            run(args[0]);
+            if (args.length > 1 && args[1].equals("states")) {
+                states(args[0]);
+            } else {
+                run(args[0]);
+            }
         } catch (Throwable e) {
             e.printStackTrace();
             System.exit(1);
@@ -77,6 +83,52 @@ public final class DataCheck {
         Fx.run(() -> vm.ordersSelectionProperty().set(vm.getOrders().get(1)));
         System.out.println("SELECTED " + Fx.call(() -> ((TableView<?>) root.lookup("#orders"))
                 .getSelectionModel().getSelectedIndex()));
+    }
+
+    private static OrdersViewModel open() throws Exception {
+        Fx.start();
+        Stage stage = Fx.call(Stage::new);
+        root = Fx.call(() -> {
+            nav = new FxNavigator(stage, url -> { });
+            nav.attach(new ViewFactory(Backends.fromSystemProperty(), nav, Platform::runLater));
+            nav.start(Screen.ORDERS);
+            stage.getScene().getRoot().applyCss();
+            stage.getScene().getRoot().layout();
+            return stage.getScene().getRoot();
+        });
+        return Fx.call(() -> (OrdersViewModel) nav.view(Screen.ORDERS).viewModel());
+    }
+
+    private static void states(String snapshot) throws Exception {
+        OrdersViewModel vm = open();
+        settle();
+        placeholder("orders");
+        placeholder("alerts");
+        Fx.await("load", 5000, () -> !vm.loadRunningProperty().get());
+        settle();
+        placeholder("orders");
+        placeholder("alerts");
+        System.out.println("ERROR " + Fx.call(() -> vm.errorMessageProperty().get()));
+        Fx.snapshot(root, Paths.get(snapshot));
+        System.clearProperty("app.mock.fail");
+        System.clearProperty("app.mock.empty");
+        Fx.run(vm::reload);
+        Fx.await("reload", 5000, () -> !vm.loadRunningProperty().get());
+        settle();
+        System.out.println("RELOADED " + Fx.call(() -> vm.getOrders().size() + " " + vm.getAlerts().size()
+                + " error=" + vm.loadErrorProperty().get().isEmpty()));
+    }
+
+    private static void placeholder(String id) throws Exception {
+        String line = Fx.call(() -> {
+            Node node = root.lookup("#" + id);
+            Node holder = node instanceof TableView ? ((TableView<?>) node).getPlaceholder()
+                    : ((ListView<?>) node).getPlaceholder();
+            Label label = (Label) holder;
+            String pseudo = label.getPseudoClassStates().toString();
+            return "PLACEHOLDER " + id + " " + label.getText() + " " + pseudo + " shown=" + (label.getScene() != null);
+        });
+        System.out.println(line);
     }
 
     private static void settle() throws Exception {
