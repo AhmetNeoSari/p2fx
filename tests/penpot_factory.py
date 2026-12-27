@@ -331,7 +331,12 @@ def _points(x: float, y: float, w: float, h: float) -> list[dict[str, float]]:
 
 
 def text_content(
-    text: str, *, family: str = "Inter", size: str = "14", weight: str = "400"
+    text: str,
+    *,
+    family: str = "Inter",
+    size: str = "14",
+    weight: str = "400",
+    color: str = "#000000",
 ) -> dict[str, Any]:
     leaf = {
         "text": text,
@@ -342,7 +347,7 @@ def text_content(
         "fontStyle": "normal",
         "lineHeight": "1.2",
         "letterSpacing": "0",
-        "fills": [{"fillColor": "#000000", "fillOpacity": 1}],
+        "fills": [{"fillColor": color, "fillOpacity": 1}],
     }
     paragraph = {
         "type": "paragraph",
@@ -1430,4 +1435,138 @@ def build_layout_lab(builder: DesignBuilder | None = None) -> tuple[DesignBuilde
 LAB_YAML = """\
 project:
   package: com.example.lab
+"""
+
+
+def _fill(color: str) -> list[dict[str, Any]]:
+    return [{"fillColor": color, "fillOpacity": 1}]
+
+
+def _stroke(color: str, width: float = 1) -> list[dict[str, Any]]:
+    return [
+        {
+            "strokeColor": color,
+            "strokeOpacity": 1,
+            "strokeWidth": width,
+            "strokeAlignment": "inner",
+            "strokeStyle": "solid",
+        }
+    ]
+
+
+# Stage 7: the look of each variant, by component set and state value
+CONTROL_VARIANTS: dict[str, dict[str, tuple[str, str]]] = {
+    # set: state value -> (fill or stroke colour, text colour)
+    "Btn": {
+        "Varsayılan": ("#1D4ED8", "#FFFFFF"),
+        "Üzerinde": ("#3B82F6", "#FFFFFF"),
+        "Basılı": ("#1E3A8A", "#E0E7FF"),
+        "Pasif": ("#9CA3AF", "#F3F4F6"),
+        "Odak": ("#2563EB", "#FFFFFF"),
+    },
+    "Field": {"default": ("#9CA3AF", "#111827"), "hovered": ("#4B5563", "#111827"),
+              "focused": ("#7C3AED", "#111827")},
+    "Lamp": {"OK": ("#16A34A", "#FFFFFF"), "Warning": ("#CA8A04", "#000000"),
+             "Alarm": ("#DC2626", "#FFFFFF")},
+    "Valve": {"On": ("#0891B2", "#FFFFFF"), "Off": ("#E5E7EB", "#374151")},
+}  # fmt: skip
+
+
+def build_controls(builder: DesignBuilder | None = None) -> tuple[DesignBuilder, dict[str, str]]:
+    """Stage 7: every control role, variant states (Turkish names too) and a board without
+    layout whose layer (paint) order is the reverse of the reading order."""
+    b = builder or DesignBuilder()
+    f = b.file("Controls")
+    components = b.page(f, "Components")
+    first: dict[str, str] = {}  # set -> component id of its first (default) variant
+    for set_name, looks in CONTROL_VARIANTS.items():
+        variant_id = b.new_id()
+        for i, (value, (paint, ink)) in enumerate(looks.items()):
+            look: dict[str, Any] = (
+                {"strokes": _stroke(paint, 2)} if set_name == "Field" else {"fills": _fill(paint)}
+            )
+            main = b.add(components, "frame", f"{set_name}, {value}", x=0, y=50 * i, w=120, h=36,
+                         **look)  # fmt: skip
+            b.add(components, "text", "Text", main, x=10, y=50 * i + 8, w=100, h=20,
+                  content=text_content(value, color=ink))  # fmt: skip
+            comp_id = b.new_id()
+            f.components[comp_id] = {
+                "id": comp_id,
+                "name": set_name,
+                "path": "Controls",
+                "mainInstanceId": main,
+                "mainInstancePage": components.id,
+                "variantId": variant_id,
+                "variantProperties": [{"name": "State", "value": value}],
+            }
+            first.setdefault(set_name, comp_id)
+    page = b.page(f, "Screens")
+    ids: dict[str, str] = {}
+    root = ids["root"] = b.add(page, "frame", "screen:Controls", w=400, h=680, fills=WHITE)
+
+    def instance(set_name: str) -> dict[str, Any]:
+        paint, _ = next(iter(CONTROL_VARIANTS[set_name].values()))
+        look: dict[str, Any] = (
+            {"strokes": _stroke(paint, 2)} if set_name == "Field" else {"fills": _fill(paint)}
+        )
+        return {"componentId": first[set_name], "componentFile": f.id, **look}
+
+    def text(parent: str, value: str, x: float, y: float, color: str = "#000000") -> None:
+        b.add(page, "text", value, parent, x=x, y=y, w=80, h=20,
+              content=text_content(value, color=color))  # fmt: skip
+
+    # (name, layer name, x, y, w, h, extra, text) in reading order
+    rows: list[tuple[str, str, float, float, float, float, dict[str, Any], str | None]] = [
+        ("name", "input:name", 24, 20, 200, 32, instance("Field"), "Adınız"),
+        ("secret", "password:secret", 24, 60, 200, 32, {"strokes": _stroke("#9CA3AF")}, None),
+        ("notes", "textarea:notes", 24, 100, 200, 60, {"strokes": _stroke("#9CA3AF")}, None),
+        ("agree", "checkbox:agree", 24, 170, 200, 24, {}, "Kabul ediyorum"),
+        ("small", "radio:small {group=size}", 24, 200, 90, 24, {}, "Küçük"),
+        ("large", "radio:large {group=size}", 124, 200, 90, 24, {}, "Büyük"),
+        ("bold", "toggle:bold", 24, 230, 80, 28, {"fills": _fill("#E5E7EB")}, "Kalın"),
+        ("city", "combo:city", 24, 270, 200, 30, {}, None),
+        ("items", "list:items", 24, 310, 200, 60, {}, None),
+        ("day", "date:day", 24, 380, 200, 30, {}, None),
+        ("level", "slider:level", 24, 420, 200, 24, {}, None),
+        ("load", "progress:load", 24, 450, 200, 12, {}, None),
+        ("lamp", "status:lamp", 24, 470, 120, 30, instance("Lamp"), "OK"),
+        ("valve", "switch:valve", 24, 510, 80, 30, instance("Valve"), "On"),
+        ("save", "button:save", 24, 550, 120, 36, instance("Btn"), "Kaydet"),
+        ("refresh", "button:refresh", 160, 550, 120, 36, {"fills": _fill("#F3F4F6")}, None),
+        ("help", "link:help", 24, 600, 100, 20, {}, "Yardım"),
+        ("errorMessage", "label:errorMessage", 24, 630, 300, 20, {}, " "),
+    ]
+    # layers are added bottom to top in the reverse order: paint order != reading order
+    for name, layer, x, y, w, h, extra, label in reversed(rows):
+        kind = "text" if layer.startswith("label:") else "frame"
+        if kind == "text":
+            ids[name] = b.add(page, "text", layer, root, x=x, y=y, w=w, h=h,
+                              content=text_content(label or " "))  # fmt: skip
+            continue
+        ids[name] = b.add(page, "frame", layer, root, x=x, y=y, w=w, h=h, **extra)
+        if label is not None:
+            sets = {"name": "Field", "lamp": "Lamp", "valve": "Valve", "save": "Btn"}
+            ink = (
+                next(iter(CONTROL_VARIANTS[sets[name]].values()))[1] if name in sets else "#000000"
+            )
+            text(ids[name], label, x + 10, y + 4, ink)
+    # an icon button: a flex row of [icon, text] becomes the Labeled's graphic
+    refresh = page.shapes[ids["refresh"]]
+    refresh.update(_flex("row", 8, 8))
+    refresh["layoutAlignItems"] = "center"
+    icon = ids["refreshIcon"] = b.add(
+        page, "path", "icon", ids["refresh"], x=168, y=560, w=16, h=16,
+        content=[{"command": "move-to", "params": {"x": 168, "y": 568}},
+                 {"command": "line-to", "params": {"x": 184, "y": 568}}],
+        strokes=_stroke("#111827", 2),
+    )  # fmt: skip
+    del icon
+    b.add(page, "text", "Yenile", ids["refresh"], x=192, y=558, w=60, h=20,
+          content=text_content("Yenile", color="#111827"))  # fmt: skip
+    return b, ids
+
+
+CONTROLS_YAML = """\
+project:
+  package: com.example.controls
 """

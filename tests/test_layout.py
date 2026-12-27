@@ -74,9 +74,11 @@ def _generate_and_build(
     out: Path,
     yaml: str | None,
     fonts: Path | None = None,
+    extra: tuple[str, ...] = (),
 ) -> str:
     """Generates and packages a project; returns the classpath with the harness programs.
-    `fonts`: a folder of font files to bundle (copied to the project's fonts/ folder)."""
+    `fonts`: a folder of font files to bundle (copied to the project's fonts/ folder);
+    `extra`: more harness sources (tests/java) for this project."""
     out.mkdir()
     if yaml is not None:
         (out / "p2fx.yaml").write_text(yaml, encoding="utf-8")
@@ -89,7 +91,8 @@ def _generate_and_build(
     assert result.returncode == 0, result.stdout + result.stderr
     classes = out.parent / f"{out.name}-harness"
     cp = _classpath(out)
-    sources = [str(HARNESS / n) for n in ("Fx.java", "LayoutDump.java", "ImageDiff.java")]
+    names = ("Fx.java", "LayoutDump.java", "ImageDiff.java", *extra)
+    sources = [str(HARNESS / n) for n in names]
     subprocess.run(
         [str(jdk / "bin/javac"), "-d", str(classes), "-cp", cp, *sources], check=True, timeout=120
     )

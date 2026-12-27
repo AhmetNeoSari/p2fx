@@ -12,9 +12,12 @@ import javafx.css.PseudoClass;
 import javafx.geometry.Insets;
 import javafx.scene.Node;
 import javafx.scene.control.Labeled;
+import javafx.scene.control.TextArea;
 import javafx.scene.control.Toggle;
 import javafx.scene.control.ToggleGroup;
 import javafx.scene.image.Image;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.Region;
 import javafx.scene.shape.Rectangle;
 import javafx.scene.text.Font;
@@ -37,6 +40,22 @@ public final class ViewSupport {
         };
         value.addListener(listener);
         setState(node, value.getValue(), true);
+    }
+
+    /**
+     * Tab leaves a text area like any other control (SPEC 5.3: keyboard navigation); a text
+     * area would type a tab character. Ctrl+Tab, which TextArea treats as traversal, still
+     * works and so does Shift+Tab.
+     */
+    public static void tabMovesFocus(TextArea area) {
+        area.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
+            if (event.getCode() != KeyCode.TAB || event.isControlDown()) {
+                return;
+            }
+            event.consume();
+            area.fireEvent(new KeyEvent(event.getSource(), event.getTarget(), KeyEvent.KEY_PRESSED,
+                    "", "", KeyCode.TAB, event.isShiftDown(), true, event.isAltDown(), event.isMetaDown()));
+        });
     }
 
     /** Turns pseudo-class {@code name} on while {@code flag} is true. */

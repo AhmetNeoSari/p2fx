@@ -369,6 +369,9 @@ class _Generator:
             prop = s.property(n)
             vm = f"viewModel.{n}Property()"
             role = c.role
+            if role is Role.TEXTAREA:
+                imports.add(f"{p.frontend}.ViewSupport")
+                bindings.append(f"ViewSupport.tabMovesFocus({n});")
             if role in TEXT_INPUTS and prop:
                 bindings.append(f"{n}.textProperty().bindBidirectional({vm});")
             elif role in (Role.CHECKBOX, Role.TOGGLE) and prop:
@@ -461,8 +464,8 @@ class _Generator:
     def tokens_css(self) -> str:
         lines = [
             f"/* {GENERATED_NOTE} */",
-            "/* Colors of the design library and tokens. */",
-            ".root {",
+            "/* Colors of the design library and tokens, on every screen root. */",
+            ".p2fx-screen {",
             f"    -p2fx-focus-color: {FOCUS_COLOR};",
         ]
         lines += [

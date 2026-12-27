@@ -214,6 +214,15 @@ class NodeKind(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class StateStyle:
+    """How a control looks in one state, from its variant sibling (SPEC 5.3)."""
+
+    pseudo: str  # hover | pressed | disabled | focused | selected | on | off | <status value>
+    style: Style
+    text_color: Color | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Node:
     id: str  # Penpot shape id
     name: str
@@ -235,6 +244,7 @@ class Node:
     rotation: float = 0.0
     component: str | None = None  # component name of an instance
     variant: tuple[tuple[str, str], ...] = ()
+    states: tuple[StateStyle, ...] = ()  # controls only, sorted by pseudo-class
     children: tuple[Node, ...] = ()
 
     def walk(self) -> tuple[Node, ...]:

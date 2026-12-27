@@ -53,6 +53,9 @@ public final class ViewFactory {
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot load " + fxml, e);
         }
+        // the screen root carries the colour variables: the scene root is the scroll pane
+        // around it (FxNavigator.frame), so ".root" in these stylesheets matches nothing
+        root.getStyleClass().add("p2fx-screen");
         root.getStylesheets().add(resource("tokens.css").toExternalForm());
         root.getStylesheets().add(resource(css).toExternalForm());
         URL overrides = ViewFactory.class.getResource("/overrides.css");

@@ -11,7 +11,7 @@ import hashlib
 import math
 import re
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Final
 from xml.sax.saxutils import quoteattr
 
@@ -25,9 +25,32 @@ CONTAINER_ROLES: Final = frozenset({Role.FORM, Role.INCLUDE, Role.SCREEN, Role.D
 TEXT_PROMPT_ROLES: Final = frozenset(
     {Role.INPUT, Role.PASSWORD, Role.TEXTAREA, Role.COMBO, Role.DATE}
 )
+FOCUSABLE: Final = frozenset(
+    {
+        "Button",
+        "Hyperlink",
+        "ToggleButton",
+        "CheckBox",
+        "RadioButton",
+        "TextField",
+        "PasswordField",
+        "TextArea",
+        "ComboBox",
+        "ListView",
+        "TableView",
+        "DatePicker",
+        "Slider",
+    }
+)
 TEXTUAL_CONTROLS: Final = frozenset(
     {"Button", "Hyperlink", "ToggleButton", "CheckBox", "RadioButton", "Label"}
 )
+PRESSABLE: Final = frozenset({"Button", "Hyperlink", "ToggleButton"})
+# Later rules win between equally specific selectors: values first, interaction states on top
+STATE_ORDER: Final = ("on", "off", "selected", "hover", "pressed", "focused", "disabled")
+# A light look for states the design does not draw (SPEC 5.3); factors of the base opacity
+DEFAULT_OPACITY: Final = {"hover": 0.85, "pressed": 0.7, "disabled": 0.4}
+SELECTED_EFFECT: Final = "innershadow(gaussian, rgba(0, 0, 0, 0.35), 8, 0, 0, 1)"
 BLEND: Final = {
     "darken": "darken",
     "multiply": "multiply",
@@ -191,6 +214,8 @@ class _ScreenWriter:
         self.imports: set[str] = set()
         self.rules: list[tuple[str, list[tuple[str, str]]]] = []
         self.effects: dict[str, str] = {}  # node id -> <effect> property element
+        self.text_pads: dict[str, tuple[float, float, float, float]] = {}  # control -> text box
+        self.icons: dict[str, list[ir.Node]] = {}  # control -> the nodes of its graphic
         self.messages: dict[str, str] = {}
         self.notes: list[Note] = []
         self.classes: dict[str, str] = {}
@@ -289,6 +314,10 @@ class _ScreenWriter:
             element.attrs.append(("rotate", fmt(node.rotation)))
         if parent is not None:
             element = self.place(element, node, parent, parent_kind, path, resizes)
+        elif parent_kind == "graphic":
+            # a control's icon: the control places it; a region keeps its designed size
+            if element.tag not in ("SVGPath", "Ellipse", "BoolShape"):
+                element.attrs += self.size_attrs(node, "fix", "fix")
         else:
             element.attrs += [
                 ("prefWidth", fmt(node.rect.width)),
@@ -388,6 +417,8 @@ class _ScreenWriter:
                     child_element.attrs.append(("GridPane.columnSpan", str(cell.column_span)))
                 child_element.attrs += self.cell_alignment(node.layout, cell)
             children.append(child_element)
+        if kind in ("pane", "constraint", "grid"):
+            children = self.reading_order(drawn, children, cells)
         distributes = kind in ("hbox", "vbox") and self.distributes(node)
         if distributes:
             children = self.with_spacers(node, children)
@@ -396,6 +427,40 @@ class _ScreenWriter:
             element.attrs.insert(-1, ("snapToPixel", "false"))
         element.children = children
         return element
+
+    def reading_order(
+        self,
+        nodes: tuple[ir.Node, ...],
+        elements: list[_Element],
+        cells: dict[str, ir.GridCell],
+    ) -> list[_Element]:
+        """Tab goes through children in their order, which in Penpot is the paint order.
+        With controls in two or more children, put them in reading order (grid cell, or
+        top then left) and keep the paint order with viewOrder (SPEC 5.3)."""
+
+        def focusable(n: ir.Node) -> bool:
+            return any(
+                (c := self.controls.get(d.id)) is not None and c.control_class in FOCUSABLE
+                for d in n.walk()
+            )
+
+        if sum(1 for n in nodes if focusable(n)) < 2:
+            return elements
+
+        def key(index: int) -> tuple[float, float, int]:
+            n = nodes[index]
+            cell = cells.get(n.id)
+            if cell is not None:
+                return (cell.row, cell.column, index)
+            return (round(n.rect.y), round(n.rect.x), index)
+
+        order = sorted(range(len(nodes)), key=key)
+        if order == list(range(len(nodes))):
+            return elements
+        for index, element in enumerate(elements):
+            # a lower viewOrder is drawn on top: the last painted child gets the lowest
+            element.attrs.append(("viewOrder", str(-index)))
+        return [elements[i] for i in order]
 
     @property
     def base_package(self) -> str:
@@ -964,14 +1029,75 @@ class _ScreenWriter:
         if control.control_class == "Slider":
             attrs += [("min", "0"), ("max", "100")]
         element = _Element(tag, attrs)
-        skipped = [
-            c for c in node.walk()[1:] if c is not text_node and c.kind is not ir.NodeKind.TEXT
-        ]
-        if skipped:
-            self.note("kontrolün içindeki ikon ve süsler çizilmedi", 7, path)
+        graphic = (
+            self.graphic(node, control, text_node, path)
+            if control.control_class in TEXTUAL_CONTROLS
+            else None
+        )
+        if graphic is not None:
+            parts, display, gap = graphic
+            element.attrs += [("contentDisplay", display), ("graphicTextGap", fmt(gap))]
+            element.text_children.append("<graphic>\n" + "\n".join(parts) + "\n</graphic>")
+        elif any(
+            c is not text_node and c.kind is not ir.NodeKind.TEXT and not c.style.hidden
+            for c in node.walk()[1:]
+        ):
+            self.note("kontrolün içindeki ikon ve süsler çizilmedi", 0, path)
         if control.control_class != "ImageView":
             element.attrs.append(("styleClass", self.control_style(node, control, text_node, path)))
         return element
+
+    def graphic(
+        self, node: ir.Node, control: JControl, text_node: ir.Node | None, path: str
+    ) -> tuple[list[str], str, float] | None:
+        """Icons beside the text of a flex button: the Labeled's graphic (SPEC 5.3).
+        Returns the rendered parts, the contentDisplay and the gap; None when the
+        control is not one row or column of [icons] text [icons]."""
+        visible = [c for c in node.children if not c.style.hidden]
+        holder = next((c for c in visible if text_node is not None and text_node in c.walk()), None)
+        icons = [c for c in visible if c is not holder]
+        if not icons:
+            return None
+        layout = node.layout
+        if holder is None:
+            display, gap = "GRAPHIC_ONLY", 0.0
+        elif isinstance(layout, ir.FlexLayout) and not layout.wrap:
+            index = visible.index(holder)
+            before, after = visible[:index], visible[index + 1 :]
+            if before and after:
+                return None
+            row = layout.direction == "row"
+            display = ("LEFT" if row else "TOP") if before else ("RIGHT" if row else "BOTTOM")
+            gap = layout.column_gap if row else layout.row_gap
+        else:
+            return None
+        if len(icons) > 1:
+            box = self.use(
+                "javafx.scene.layout.HBox"
+                if not isinstance(layout, ir.FlexLayout) or layout.direction == "row"
+                else "javafx.scene.layout.VBox"
+            )
+            inner = [self.element(c, None, "graphic", f"{path} / {c.name}") for c in icons]
+            wrapper = _Element(box, [("spacing", fmt(gap)), ("alignment", "CENTER")], inner)
+            parts = [self.render(wrapper)]
+        else:
+            parts = [
+                self.render(self.element(icons[0], None, "graphic", f"{path} / {icons[0].name}"))
+            ]
+        # the padding comes from the box around icons and text, not from the text alone
+        content = [c.rect for c in visible]
+        left = min(r.x for r in content)
+        top = min(r.y for r in content)
+        right = max(r.x + r.width for r in content)
+        bottom = max(r.y + r.height for r in content)
+        self.text_pads[node.id] = (
+            top,
+            node.rect.width - right,
+            node.rect.height - bottom,
+            left,
+        )
+        self.icons[node.id] = [n for icon in icons for n in icon.walk()]
+        return parts, display, gap
 
     # -- css -----------------------------------------------------------------------------
 
@@ -1179,9 +1305,7 @@ class _ScreenWriter:
             props += [("-fx-background-insets", "0")]
         else:
             # SPEC 5.3: nothing designed -> keep the light Modena look, not an invisible control
-            self.note("dolgusu ve kenarlığı olmayan kontrol varsayılan görünümle çizildi", 7, path)
-        if control.role in (Role.STATUS, Role.SWITCH):
-            self.note("durum (varyant) renkleri henüz CSS'e çevrilmedi", 7, path)
+            self.note("dolgusu ve kenarlığı olmayan kontrol varsayılan görünümle çizildi", 0, path)
         if text_node is not None:
             font = self.font_props(text_node, path)
             if control.role in TEXT_PROMPT_ROLES:
@@ -1193,8 +1317,20 @@ class _ScreenWriter:
             props += [p for p in font if p[0] != "-fx-text-alignment"]
             if text_node is not node:
                 r = text_node.rect
-                pad = (r.y, node.rect.width - r.x - r.width, node.rect.height - r.y - r.height, r.x)
-                props.append(("-fx-padding", " ".join(fmt(max(0.0, v)) for v in pad)))
+                pad = self.text_pads.get(node.id) or (
+                    r.y,
+                    node.rect.width - r.x - r.width,
+                    node.rect.height - r.y - r.height,
+                    r.x,
+                )
+                if control.control_class in ("CheckBox", "RadioButton"):
+                    # JavaFX draws the box left of the text: the padding starts where the
+                    # design's box does, and the text may use the rest of the width
+                    marks = [c.rect.x for c in node.children if text_node not in c.walk()]
+                    pad = (pad[0], 0.0, pad[2], max(0.0, min(marks, default=0.0)))
+                self.text_pads[node.id] = pad
+                # a JavaFX border pushes the content in; a Penpot stroke does not
+                props.append(("-fx-padding", _pad_css(pad, _border_inset(node.style))))
             if text_node.text is not None and text_node.text.paragraphs:
                 props.append(
                     (
@@ -1205,26 +1341,110 @@ class _ScreenWriter:
         elif control.control_class not in ("Label",):
             props.append(("-fx-padding", "0"))
         self.rules.append((f"#{control.java_name}", props))
-        # SPEC 5.3: keyboard focus stays visible after the Modena reset
-        border = dict(props)
-        if designed and control.control_class not in ("Label", "ImageView", "ProgressBar"):
-            colors = [c for c in (border.get("-fx-border-color"),) if c] + ["-p2fx-focus-color"]
-            widths = [w for w in (border.get("-fx-border-width"),) if w] + ["2"]
-            insets = [i for i in (border.get("-fx-border-insets"),) if i] + ["-3"]
-            focus = [
-                ("-fx-border-color", ", ".join(colors)),
-                ("-fx-border-width", ", ".join(widths)),
-                ("-fx-border-insets", ", ".join(insets)),
-            ]
-            if "-fx-border-radius" in border:
-                focus.append(
-                    (
-                        "-fx-border-radius",
-                        f"{border['-fx-border-radius']}, {border['-fx-border-radius']}",
-                    )
-                )
-            self.rules.append((f"#{control.java_name}:focused", focus))
+        self.state_rules(node, control, props, designed, path)
         return cls
+
+    def state_rules(
+        self,
+        node: ir.Node,
+        control: JControl,
+        base: list[tuple[str, str]],
+        designed: bool,
+        path: str,
+    ) -> None:
+        """CSS for the control's states: its variant siblings, else a light default."""
+        name, cls = control.java_name, control.control_class
+        base_map = dict(base)
+        opacity = node.style.opacity
+        drawn: dict[str, list[tuple[str, str]]] = {}
+        for state in node.states:
+            twin = replace(node, id=f"{node.id}#{state.pseudo}", style=state.style, children=())
+            props = self.box_props(twin, path)
+            if twin.id in self.effects:
+                del self.effects[twin.id]
+                self.note("durum varyantının efekt zinciri çizilmedi", 0, path)
+            have = dict(props)
+            if "-fx-background-color" in base_map and "-fx-background-color" not in have:
+                props.append(("-fx-background-color", "transparent"))
+            if "-fx-border-color" in base_map and "-fx-border-color" not in have:
+                props.append(("-fx-border-color", "transparent"))
+            pad = self.text_pads.get(node.id)
+            if pad is not None and _border_inset(state.style) != _border_inset(node.style):
+                props.append(("-fx-padding", _pad_css(pad, _border_inset(state.style))))
+            if state.text_color is not None and cls != "ImageView":
+                props.append(("-fx-text-fill", color_css(state.text_color)))
+            if state.pseudo == "disabled" or (
+                "-fx-opacity" in base_map and "-fx-opacity" not in have
+            ):
+                # Modena fades disabled controls; the designed look replaces that
+                props = [(k, v) for k, v in props if k != "-fx-opacity"]
+                props.append(("-fx-opacity", fmt(state.style.opacity)))
+            drawn[state.pseudo] = [kv for kv in props if base_map.get(kv[0]) != kv[1]] or [
+                ("-fx-opacity", fmt(state.style.opacity))
+            ]
+        interactive = designed and cls not in ("Label", "ImageView", "ProgressBar")
+        if interactive:
+            for pseudo, factor in DEFAULT_OPACITY.items():
+                if pseudo not in drawn and (pseudo == "disabled" or cls in PRESSABLE):
+                    drawn[pseudo] = [("-fx-opacity", fmt(opacity * factor))]
+            if control.role is Role.TOGGLE and "selected" not in drawn:
+                drawn["selected"] = [("-fx-effect", SELECTED_EFFECT)]
+            if control.role is Role.SWITCH and not {"on", "off"} & set(drawn):
+                drawn["on"] = [("-fx-effect", SELECTED_EFFECT)]
+                self.note(
+                    "anahtarın açık/kapalı görünüşü tasarlanmamış; gölgeyle gösterildi", 0, path
+                )
+        if control.role is Role.STATUS and not set(drawn) - set(STATE_ORDER):
+            self.note("durum değerlerinin görünüşü tasarlanmamış (varyant yok)", 0, path)
+        order = {p: i for i, p in enumerate(STATE_ORDER)}
+        text_color = dict(base).get("-fx-text-fill")
+        recolor = {s.pseudo: color_css(s.text_color) for s in node.states if s.text_color}
+        for pseudo in sorted(drawn, key=lambda p: (order.get(p, -1), p)):
+            if pseudo != "focused":
+                self.rules.append((f"#{name}:{pseudo}", drawn[pseudo]))
+            # an icon drawn in the text colour changes with it
+            new = recolor.get(pseudo)
+            if new is None or new == text_color:
+                continue
+            for icon in self.icons.get(node.id, []):
+                if icon.kind not in (ir.NodeKind.PATH, ir.NodeKind.BOOL, ir.NodeKind.CIRCLE):
+                    continue
+                props = []
+                if icon.style.fills and first_color(icon.style.fills[-1]) == text_color:
+                    props.append(("-fx-fill", new))
+                if icon.style.strokes and first_color(icon.style.strokes[-1].fill) == text_color:
+                    props.append(("-fx-stroke", new))
+                if props:
+                    selector = f".{self.style_class(icon)}"
+                    if icon.kind is ir.NodeKind.BOOL and not icon.path:
+                        selector += " .p2fx-bool"
+                    self.rules.append((f"#{name}:{pseudo} {selector}", props))
+        if interactive or "focused" in drawn:
+            self.rules.append((f"#{name}:focused", self.focus_ring(base, drawn.get("focused", []))))
+
+    @staticmethod
+    def focus_ring(
+        base: list[tuple[str, str]], focused: list[tuple[str, str]]
+    ) -> list[tuple[str, str]]:
+        """The designed focus look plus a ring outside it: keyboard focus always shows."""
+        merged = {**dict(base), **dict(focused)}
+        colors = [c for c in (merged.get("-fx-border-color"),) if c] + ["-p2fx-focus-color"]
+        widths = [w for w in (merged.get("-fx-border-width"),) if w] + ["2"]
+        insets = [i for i in (merged.get("-fx-border-insets"),) if i] + ["-3"]
+        if len(colors) > len(widths):  # a designed colour without a width: JavaFX uses 1
+            widths.insert(0, "1")
+        if len(colors) > len(insets):
+            insets.insert(0, "0")
+        props = [(k, v) for k, v in focused if not k.startswith("-fx-border")]
+        props += [
+            ("-fx-border-color", ", ".join(colors)),
+            ("-fx-border-width", ", ".join(widths)),
+            ("-fx-border-insets", ", ".join(insets)),
+        ]
+        if "-fx-border-radius" in merged:
+            radius = merged["-fx-border-radius"]
+            props.append(("-fx-border-radius", f"{radius}, {radius}"))
+        return props
 
     def css(self) -> str:
         lines = [
@@ -1251,6 +1471,10 @@ def _border_inset(style: ir.Style) -> float:
     if first_color(stroke.fill) is None:
         return 0.0
     return {"inner": stroke.width, "center": stroke.width / 2}.get(stroke.alignment, 0.0)
+
+
+def _pad_css(pad: tuple[float, float, float, float], inset: float) -> str:
+    return " ".join(fmt(max(0.0, v - inset)) for v in pad)
 
 
 def _shrink(padding: ir.Padding, by: float) -> ir.Padding:

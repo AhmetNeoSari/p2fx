@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from penpot2fx import fonts, ir
-from penpot2fx.analyzer import convert
+from penpot2fx.analyzer import convert, states
 from penpot2fx.config import ActionConfig, Config, ConfigFile, ScreenConfig
 from penpot2fx.diagnostics import Diagnostics
 from penpot2fx.identifiers import camel_case, constant_case, kebab_case, pascal_case
@@ -22,6 +22,7 @@ from penpot2fx.javatypes import JavaType, TypeError_, parse_type
 from penpot2fx.model import Package, Page, PenpotFile, Shape
 from penpot2fx.naming import (
     CLICKABLE_ROLES,
+    CONTAINER_ROLES,
     RESERVED_IDS,
     SCREEN_ROLES,
     TEXT_INPUT_ROLES,
@@ -437,6 +438,11 @@ class _Analyzer:
             rotation=0.0 if convert.baked_rotation(shape) else convert.num(shape.get("rotation")),
             component=str(component.get("name")) if component else None,
             variant=variant,
+            states=(
+                states.state_styles(self.package, self.file, shape, assignment.role, report)
+                if assignment and assignment.role not in CONTAINER_ROLES
+                else ()
+            ),
             children=children,
         )
         if assignment:

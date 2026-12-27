@@ -59,6 +59,8 @@ public final class FxNavigator implements Navigator {
             ScrollPane scroll = new ScrollPane(view(key).root());
             scroll.setFitToWidth(true);
             scroll.setFitToHeight(true);
+            // Tab goes straight to the screen's controls, not to the scroll pane around them
+            scroll.setFocusTraversable(false);
             scroll.setStyle("-fx-background-color: transparent; -fx-background: transparent; "
                     + "-fx-background-insets: 0; -fx-padding: 0;");
             return scroll;
