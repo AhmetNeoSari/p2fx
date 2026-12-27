@@ -84,7 +84,7 @@ def test_prompt_format_is_for_the_penpot_model(tmp_path: Path) -> None:
 
 def test_rules_text_covers_ek_a_and_adr_005() -> None:
     text = render_rules()
-    assert text.startswith("Bu tasarım otomatik olarak JavaFX uygulamasına dönüştürülecek.")
+    assert text.startswith("Bu tasarım penpot2fx ile otomatik olarak çalışan bir JavaFX")
     for role in Role:
         assert role.value in text, role
     assert '"status:pump {clickable}"' in text
