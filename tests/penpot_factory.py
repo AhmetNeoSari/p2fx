@@ -1677,3 +1677,55 @@ NAVIGATION_YAML = """\
 project:
   package: com.example.nav
 """
+
+
+def build_parts(
+    builder: DesignBuilder | None = None, *, differ: bool = False
+) -> tuple[DesignBuilder, dict[str, str]]:
+    """Stage 8: one include part on two screens. Home is a flex row (the part is its first,
+    fixed-width child); Settings has no layout (the part keeps its constraints). The part has
+    two navigation buttons and a toggle whose value both screens share. `differ`: the copy on
+    Settings has an extra layer."""
+    b = builder or DesignBuilder()
+    f = b.file("Parts")
+    page = b.page(f, "Screens")
+    ids: dict[str, str] = {"Home": b.new_id(), "Settings": b.new_id()}
+    gray = [{"fillColor": "#1E293B", "fillOpacity": 1}]
+
+    def sidebar(screen: str, x0: float, extra: dict[str, Any]) -> str:
+        bar = b.add(page, "frame", "include:Sidebar", screen, x=x0, y=0, w=120, h=300,
+                    fills=gray, **extra)  # fmt: skip
+        for i, (name, target) in enumerate((("toHome", "Home"), ("toSettings", "Settings"))):
+            button = b.add(page, "frame", f"button:{name}", bar, x=x0 + 10, y=20 + 44 * i,
+                           w=100, h=32, fills=BLUE,
+                           interactions=[_link("navigate", ids[target])])  # fmt: skip
+            b.add(page, "text", target, button, x=x0 + 18, y=26 + 44 * i, w=84, h=20,
+                  content=text_content(target, color="#FFFFFF"))  # fmt: skip
+        compact = b.add(page, "frame", "toggle:compact", bar, x=x0 + 10, y=120, w=100,
+                        h=28, fills=[{"fillColor": "#E5E7EB", "fillOpacity": 1}])  # fmt: skip
+        b.add(page, "text", "Dar", compact, x=x0 + 18, y=124, w=80, h=20,
+              content=text_content("Dar"))  # fmt: skip
+        if differ and screen == ids["Settings"]:
+            b.add(page, "rect", "extra", bar, x=x0 + 10, y=200, w=20, h=20, fills=BLUE)
+        return bar
+
+    home = b.add(page, "frame", "screen:Home", id=ids["Home"], w=420, h=300, fills=WHITE,
+                 **_flex("row", 0))  # fmt: skip
+    ids["homeBar"] = sidebar(home, 0, {"layoutItemVSizing": "fill"})
+    content = b.add(page, "frame", "content", home, x=120, y=0, w=300, h=300,
+                    fills=[{"fillColor": "#F1F5F9", "fillOpacity": 1}],
+                    layoutItemHSizing="fill", layoutItemVSizing="fill")  # fmt: skip
+    b.add(page, "text", "Ana sayfa", content, x=140, y=20, w=200, h=20,
+          content=text_content("Ana sayfa"))  # fmt: skip
+    settings = b.add(page, "frame", "screen:Settings", id=ids["Settings"], x=500, w=420,
+                     h=300, fills=WHITE)  # fmt: skip
+    ids["settingsBar"] = sidebar(settings, 500, {"constraintsV": "topbottom"})
+    b.add(page, "text", "Ayarlar", settings, x=640, y=20, w=200, h=20,
+          content=text_content("Ayarlar"))  # fmt: skip
+    return b, ids
+
+
+PARTS_YAML = """\
+project:
+  package: com.example.parts
+"""

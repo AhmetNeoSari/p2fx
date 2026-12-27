@@ -360,6 +360,15 @@ class JScreen:
         return self.screen.constant
 
     @property
+    def part(self) -> bool:
+        return self.screen.part
+
+    @property
+    def part_field(self) -> str:
+        """ViewFactory's field for a part's shared ViewModel."""
+        return f"{self.name[:1].lower()}{self.name[1:]}Part"
+
+    @property
     def state_properties(self) -> list[JProperty]:
         return [p for p in self.properties if p.listener_method]
 
@@ -398,6 +407,15 @@ class JProject:
 
     def screen(self, name: str) -> JScreen | None:
         return next((s for s in self.screens if s.name == name), None)
+
+    @property
+    def navigable(self) -> list[JScreen]:
+        """Screens and dialogs: the Screen enum. Include parts are shown inside them."""
+        return [s for s in self.screens if not s.screen.part]
+
+    @property
+    def parts(self) -> list[JScreen]:
+        return [s for s in self.screens if s.screen.part]
 
 
 class _Builder:

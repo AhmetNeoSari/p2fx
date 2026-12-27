@@ -246,6 +246,7 @@ class Node:
     component: str | None = None  # component name of an instance
     variant: tuple[tuple[str, str], ...] = ()
     states: tuple[StateStyle, ...] = ()  # controls only, sorted by pseudo-class
+    include: str | None = None  # an include occurrence: the part's name; no children here
     children: tuple[Node, ...] = ()
 
     def walk(self) -> tuple[Node, ...]:
@@ -362,6 +363,7 @@ class Screen:
     actions: tuple[ActionSpec, ...]
     load: tuple[DataField, ...] = ()
     background: Color | None = None
+    part: bool = False  # an include part (SPEC 3.1): shown inside screens, not navigable
 
 
 @dataclass(frozen=True, slots=True)

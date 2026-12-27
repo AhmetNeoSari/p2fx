@@ -269,7 +269,12 @@ class _Generator:
         )
 
     def screen(self, s: JScreen) -> None:
-        output = fxml.render_screen(s, f"{s.frontend_package}.{s.view}", self.p.design)
+        parts = {
+            part.name: f"/{part.frontend_package.replace('.', '/')}/{part.fxml}"
+            for part in self.p.screens
+            if part.screen.part
+        }
+        output = fxml.render_screen(s, f"{s.frontend_package}.{s.view}", self.p.design, parts)
         self.add_text(_resource_path(s.frontend_package, s.fxml, "frontend"), output.fxml)
         self.add_text(
             _resource_path(s.frontend_package, f"{s.css_name}.css", "frontend"), output.css
@@ -480,7 +485,7 @@ class _Generator:
     def messages_file(self) -> str:
         entries = {
             "error.notImplemented": "Henüz uygulanmadı: {0}",
-            **{f"screen.{s.css_name}.title": s.screen.name for s in self.p.screens},
+            **{f"screen.{s.css_name}.title": s.screen.name for s in self.p.navigable},
             **self.messages,
         }
         lines = [

@@ -95,6 +95,7 @@ class _ScreenContext:
     config: ScreenConfig
     key: str  # the key under `screens:` in p2fx.yaml (screen name or design id)
     controls: list[_Control] = field(default_factory=list)
+    part: bool = False  # an include part, not a screen
 
 
 @dataclass
@@ -151,6 +152,8 @@ class _Analyzer:
         self.used_aliases: dict[str, str] = {}
         self.old_screen_names: dict[str, tuple[str, str]] = {}  # old -> (new, board id)
         self.warned_screen_refs: set[str] = set()
+        # include occurrences in the order they were met: (page, shape, part name, screen)
+        self.include_uses: list[tuple[Page, Shape, str, str]] = []
 
     # -- helpers -----------------------------------------------------------------------
 
@@ -401,9 +404,18 @@ class _Analyzer:
         child_form = form
         if assignment and assignment.role is Role.FORM:
             child_form = camel_case(assignment.ident)
-        children = tuple(
-            self._node(page, child, shape, ctx, child_form)
-            for child in convert.ordered_children(shape, page)
+        include = None
+        if assignment and assignment.role is Role.INCLUDE:
+            # the part is built once, from its first occurrence (SPEC 3.1)
+            include = pascal_case(assignment.ident, fallback="Part")
+            self.include_uses.append((page, shape, include, ctx.name))
+        children = (
+            ()
+            if include
+            else tuple(
+                self._node(page, child, shape, ctx, child_form)
+                for child in convert.ordered_children(shape, page)
+            )
         )
         component = (
             self.package.find_component(shape, self.file) if shape.get("componentId") else None
@@ -446,6 +458,7 @@ class _Analyzer:
                 if assignment and assignment.role not in CONTAINER_ROLES
                 else ()
             ),
+            include=include,
             children=children,
         )
         if assignment:
@@ -718,7 +731,8 @@ class _Analyzer:
                     return ir.Navigation(ir.NavigationKind.BACK)
                 if action == "close-overlay":
                     # no destination: the overlay the link is in, which is this screen
-                    return ir.Navigation(ir.NavigationKind.CLOSE_DIALOG, target or ctx.name)
+                    own = None if ctx.part else ctx.name
+                    return ir.Navigation(ir.NavigationKind.CLOSE_DIALOG, target or own)
                 if action == "open-url":
                     return ir.Navigation(
                         ir.NavigationKind.OPEN_URL, url=str(interaction.get("url", ""))
@@ -1076,6 +1090,82 @@ class _Analyzer:
                 assets.append(ir.ImageAsset(object_id, extension, data[object_id]))
         return tuple(assets)
 
+    def _screen_ir(self, ctx: _ScreenContext, *, dialog: bool = False) -> ir.Screen:
+        page, board, name, screen_config, key = ctx.page, ctx.board, ctx.name, ctx.config, ctx.key
+        root = self._node(page, board, None, ctx, None)
+        fields, actions = self._fields_and_actions(ctx)
+        self._check_members(ctx, fields, actions)
+        load = (
+            self._data_fields(screen_config.load.response, ("screens", key, "load", "response"))
+            if screen_config.load
+            else ()
+        )
+        if any(
+            a.kind in (ir.ActionKind.BACKEND, ir.ActionKind.COMMAND) for a in actions
+        ) and not any(c.node.java_name == "errorMessage" for c in ctx.controls):
+            self.diagnostics.info(
+                "no-error-label",
+                f"'{name}' ekranında label:errorMessage yok; backend hataları ekranda görünmeyecek",
+                page.describe(board),
+                hint="ekrana 'label:errorMessage' adlı bir metin ekleyin",
+                shape_id=board.id,
+                penpot=True,
+            )
+        background = page.background if not ctx.part else None
+        return ir.Screen(
+            name=name,
+            constant=constant_case(name),
+            penpot_id=board.id,
+            page=page.name,
+            board=board.name,
+            dialog=dialog,
+            page_id=page.id,
+            root=root,
+            fields=tuple(fields),
+            actions=tuple(actions),
+            load=load,
+            background=convert.color(background) if background else None,
+            part=ctx.part,
+        )
+
+    def _parts(self, screen_names: set[str]) -> list[ir.Screen]:
+        """One part per include name, built from its first occurrence; a part may include
+        another part. Later occurrences that differ are reported (SPEC 3.1)."""
+        parts: list[ir.Screen] = []
+        built: dict[str, tuple[Page, Shape]] = {}
+        index = 0
+        while index < len(self.include_uses):
+            page, shape, name, screen = self.include_uses[index]
+            index += 1
+            if name in built:
+                first_page, first = built[name]
+                if _signature(first_page, first) != _signature(page, shape):
+                    self.diagnostics.warn(
+                        "include-differs",
+                        f"'{name}' parçası '{screen}' içinde ilk kullanımından farklı; "
+                        "her yerde ilki gösterilecek",
+                        page.describe(shape),
+                        hint="parçanın bütün kullanımlarını aynı bileşenin kopyası yapın",
+                        shape_id=shape.id,
+                        penpot=True,
+                    )
+                continue
+            built[name] = (page, shape)
+            if name in screen_names:
+                self.diagnostics.error(
+                    "include-name",
+                    f"'{name}' hem ekran hem include parçası adı",
+                    page.describe(shape),
+                    hint="parçaya ekranlardan farklı bir ad verin",
+                    shape_id=shape.id,
+                    penpot=True,
+                )
+                continue
+            config = self.config.screens.get(name) or ScreenConfig()
+            ctx = _ScreenContext(page, shape, name, config, name, part=True)
+            parts.append(self._screen_ir(ctx))
+        return parts
+
     def _start_screen(self, screens: list[ir.Screen]) -> str:
         start = self.config.project.startScreen
         if start is not None:
@@ -1090,7 +1180,7 @@ class _Analyzer:
                 name = self.screen_names.get(str(flow.get("startingFrame")))
                 if name:
                     return name
-        regular = [s for s in screens if not s.dialog]
+        regular = [s for s in screens if not s.dialog and not s.part]
         return (regular or screens)[0].name if screens else "Main"
 
     def _accepted(self, board_id: str, screen: bool) -> dict[str, str]:
@@ -1164,8 +1254,9 @@ class _Analyzer:
         )
 
     def _check_config_screens(self) -> None:
+        parts = {name for _, _, name, _ in self.include_uses}
         for key in self.config.screens:
-            if key not in self.screen_aliases:
+            if key not in self.screen_aliases and key not in parts:
                 self._yaml_error(
                     f"screens: '{key}' adlı ekran tasarımda yok",
                     "screens",
@@ -1194,46 +1285,10 @@ class _Analyzer:
         screen_shapes: dict[str, tuple[Page, Shape]] = {}
         for page, board, assignment, name in named:
             key = self._screen_key(board, name, assignment)
-            screen_config = self._renamed_config(board, key)
-            ctx = _ScreenContext(page, board, name, screen_config, key)
-            root = self._node(page, board, None, ctx, None)
-            fields, actions = self._fields_and_actions(ctx)
-            self._check_members(ctx, fields, actions)
-            load = (
-                self._data_fields(screen_config.load.response, ("screens", key, "load", "response"))
-                if screen_config.load
-                else ()
-            )
-            if any(
-                a.kind in (ir.ActionKind.BACKEND, ir.ActionKind.COMMAND) for a in actions
-            ) and not any(c.node.java_name == "errorMessage" for c in ctx.controls):
-                self.diagnostics.info(
-                    "no-error-label",
-                    f"'{name}' ekranında label:errorMessage yok; backend hataları ekranda "
-                    "görünmeyecek",
-                    page.describe(board),
-                    hint="ekrana 'label:errorMessage' adlı bir metin ekleyin",
-                    shape_id=board.id,
-                    penpot=True,
-                )
-            background = page.background
-            screens.append(
-                ir.Screen(
-                    name=name,
-                    constant=constant_case(name),
-                    penpot_id=board.id,
-                    page=page.name,
-                    board=board.name,
-                    dialog=assignment.role is Role.DIALOG,
-                    page_id=page.id,
-                    root=root,
-                    fields=tuple(fields),
-                    actions=tuple(actions),
-                    load=load,
-                    background=convert.color(background) if background else None,
-                )
-            )
+            ctx = _ScreenContext(page, board, name, self._renamed_config(board, key), key)
+            screens.append(self._screen_ir(ctx, dialog=assignment.role is Role.DIALOG))
             screen_shapes[name] = (page, board)
+        screens += self._parts({s.name for s in screens})
         self._check_config_screens()
         project = self.config.project
         design = ir.Design(
@@ -1265,6 +1320,15 @@ class _Analyzer:
             self.renames,
             dict(sorted(self.used_aliases.items())),
         )
+
+
+def _signature(page: Page, shape: Shape) -> tuple[Any, ...]:
+    """Layer names and types of a subtree: equal for copies of the same part."""
+    return (
+        shape.name,
+        shape.type,
+        tuple(_signature(page, child) for child in page.children(shape)),
+    )
 
 
 def _is_auto_named(shape: Shape) -> bool:

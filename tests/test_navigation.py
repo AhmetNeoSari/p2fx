@@ -23,9 +23,11 @@ from penpot2fx.reader import read_package
 from penpot_factory import (
     BLUE,
     NAVIGATION_YAML,
+    PARTS_YAML,
     DesignBuilder,
     _link,
     build_navigation,
+    build_parts,
     text_content,
 )
 from test_java_build import _run, jdk  # noqa: F401
@@ -210,4 +212,96 @@ def test_prototype_links_work_in_the_application(
         "URL https://example.com/",
         "SCREEN HOME DIALOGS ",  # close-overlay without destination
         "SCREEN DETAILS DIALOGS ",  # navigating closes the overlays
+    ]
+
+
+# -- include parts -----------------------------------------------------------------------
+
+
+def test_include_becomes_one_shared_part(tmp_path: Path) -> None:
+    builder, ids = build_parts()
+    analysis = _analysis(builder, tmp_path, PARTS_YAML)
+    names = [(s.name, s.part) for s in analysis.design.screens]
+    assert names == [("Home", False), ("Settings", False), ("Sidebar", True)]
+    home = analysis.design.screen("Home")
+    assert home is not None
+    bar = next(n for n in home.root.walk() if n.id == ids["homeBar"])
+    assert bar.include == "Sidebar"
+    assert bar.children == ()  # drawn by the part
+    assert not home.fields  # the toggle belongs to the part
+    sidebar = _actions(analysis, "Sidebar")
+    assert _nav(sidebar["toSettings"]) == ir.Navigation(ir.NavigationKind.GO_TO, "Settings")
+    part = analysis.design.screen("Sidebar")
+    assert part is not None
+    assert [f.java_name for f in part.fields] == ["compact"]
+    assert analysis.design.project.start_screen == "Home"
+    assert "include-differs" not in {d.code for d in analysis.diagnostics.items}
+
+
+def test_a_different_copy_of_a_part_is_reported(tmp_path: Path) -> None:
+    builder, _ = build_parts(differ=True)
+    analysis = _analysis(builder, tmp_path, PARTS_YAML)
+    found = [d for d in analysis.diagnostics.items if d.code == "include-differs"]
+    assert len(found) == 1
+    assert "Settings" in found[0].message
+
+
+def test_a_part_cannot_share_a_screen_name(tmp_path: Path) -> None:
+    b = DesignBuilder()
+    f = b.file("Clash")
+    page = b.page(f, "P")
+    home = b.add(page, "frame", "screen:Home", w=200, h=100)
+    b.add(page, "frame", "include:Home", home, x=0, y=0, w=50, h=50)
+    analysis = _analysis(b, tmp_path, "")
+    assert "include-name" in {d.code for d in analysis.diagnostics.items}
+
+
+def test_screens_include_the_part_fxml(tmp_path: Path) -> None:
+    builder, _ = build_parts()
+    design = builder.write_v1(tmp_path / "parts.penpot")
+    out = tmp_path / "parts"
+    out.mkdir()
+    (out / "p2fx.yaml").write_text(PARTS_YAML, encoding="utf-8")
+    assert main(["generate", str(design), "--out", str(out)]) == ExitCode.OK
+    resources = out / "frontend/src/main/generated-resources/com/example/parts/frontend"
+    home = (resources / "home/HomeView.fxml").read_text(encoding="utf-8")
+    assert '<fx:include source="/com/example/parts/frontend/sidebar/SidebarView.fxml"' in home
+    assert "toSettings" not in home
+    part = (resources / "sidebar/SidebarView.fxml").read_text(encoding="utf-8")
+    assert 'stylesheets="@sidebar.css"' in part
+    assert "p2fx-part" in part
+    code = out / "frontend/src/main/generated/com/example/parts/frontend"
+    enum = (code / "Screen.java").read_text(encoding="utf-8")
+    assert "SIDEBAR" not in enum
+    factory = (code / "ViewFactory.java").read_text(encoding="utf-8")
+    assert "private SidebarViewModel sidebarPart;" in factory
+    report = (out / "p2fx-report.md").read_text(encoding="utf-8")
+    assert "| Sidebar | parça (include) |" in report
+    # regeneration is stable
+    assert main(["diff", str(design), "--out", str(out)]) == ExitCode.OK
+
+
+@pytest.mark.java
+@pytest.mark.slow
+def test_parts_work_in_the_application(tmp_path: Path, jdk: Path) -> None:  # noqa: F811
+    builder, _ = build_parts()
+    design = builder.write_v1(tmp_path / "parts.penpot")
+    classpath = _generate_and_build(
+        jdk, design, tmp_path / "parts", PARTS_YAML, extra=("PartsCheck.java",)
+    )
+    out = _run(jdk, classpath, "PartsCheck")
+    lines = [line for line in out.splitlines() if line.split(" ")[0].isupper()]
+    assert lines == [
+        "SCREEN HOME",
+        "BAR HOME 0.0 0.0 120.0 400.0",  # fills the height of the flex row
+        "COMPACT HOME false",
+        "SCREEN HOME",
+        "BAR HOME 0.0 0.0 120.0 400.0",
+        "COMPACT HOME true",
+        "SCREEN SETTINGS",  # a button of the part
+        "BAR SETTINGS 0.0 0.0 120.0 400.0",  # top-bottom constraint
+        "COMPACT SETTINGS true",  # one ViewModel for both screens
+        "SCREEN HOME",
+        "BAR HOME 0.0 0.0 120.0 400.0",
+        "COMPACT HOME true",
     ]

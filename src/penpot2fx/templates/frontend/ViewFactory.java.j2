@@ -16,11 +16,20 @@ import {{ s.frontend_package }}.{{ s.view }};
 import {{ s.frontend_package }}.{{ s.view_model }};
 {% endfor %}
 
-/** Builds each screen: ViewModel, FXML, controller (constructor injection) and styles. */
+/**
+ * Builds each screen: ViewModel, FXML, controller (constructor injection) and styles.
+{% if p.parts %}
+ * Include parts ({@code fx:include}) share one ViewModel each between the screens that show
+ * them; it is created and activated the first time a screen shows the part.
+{% endif %}
+ */
 public final class ViewFactory {
     private final Backend backend;
     private final Navigator navigator;
     private final Executor ui;
+{% for s in p.parts %}
+    private {{ s.view_model }} {{ s.part_field }};
+{% endfor %}
 
     public ViewFactory(Backend backend, Navigator navigator, Executor ui) {
         this.backend = Objects.requireNonNull(backend, "backend");
@@ -31,16 +40,30 @@ public final class ViewFactory {
 
     public LoadedView create(Screen screen) {
         switch (screen) {
-{% for s in p.screens %}
+{% for s in p.navigable %}
             case {{ s.constant }}: {
                 {{ s.view_model }} viewModel = new {{ s.view_model }}(backend.{{ s.backend_method }}(), navigator, ui);
                 return load(screen, "{{ s.segment }}/{{ s.fxml }}", "{{ s.segment }}/{{ s.css_name }}.css", viewModel,
-                        type -> new {{ s.view }}(viewModel));
+                        type -> type == {{ s.view }}.class ? new {{ s.view }}(viewModel) : part(type));
             }
 {% endfor %}
             default:
                 throw new IllegalArgumentException("Unknown screen: " + screen);
         }
+    }
+
+    /** The controller of an included part's FXML. */
+    private Object part(Class<?> type) {
+{% for s in p.parts %}
+        if (type == {{ s.view }}.class) {
+            if ({{ s.part_field }} == null) {
+                {{ s.part_field }} = new {{ s.view_model }}(backend.{{ s.backend_method }}(), navigator, ui);
+                {{ s.part_field }}.activate();
+            }
+            return new {{ s.view }}({{ s.part_field }});
+        }
+{% endfor %}
+        throw new IllegalArgumentException("Unknown controller: " + type.getName());
     }
 
     private LoadedView load(Screen screen, String fxml, String css, ScreenViewModel viewModel,

@@ -3,7 +3,7 @@ package {{ p.frontend }};
 
 /** Screens of the design, with their board size. */
 public enum Screen {
-{% for s in p.screens %}
+{% for s in p.navigable %}
     {{ s.constant }}({{ s.screen.name|jstr }}, {{ s.screen.root.rect.width|num }}, {{ s.screen.root.rect.height|num }}, {{ "true" if s.screen.dialog else "false" }}){{ "," if not loop.last else ";" }}
 {% endfor %}
 

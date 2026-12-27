@@ -18,7 +18,7 @@ from xml.sax.saxutils import quoteattr
 from penpot2fx import ir
 from penpot2fx.analyzer.convert import fmt
 from penpot2fx.generators.files import GENERATED_NOTE
-from penpot2fx.generators.javamodel import JControl, JScreen, anchor_class
+from penpot2fx.generators.javamodel import GenerationError, JControl, JScreen, anchor_class
 from penpot2fx.naming import Role
 
 CONTAINER_ROLES: Final = frozenset({Role.FORM, Role.INCLUDE, Role.SCREEN, Role.DIALOG})
@@ -207,8 +207,15 @@ class _Element:
 
 
 class _ScreenWriter:
-    def __init__(self, js: JScreen, controller: str, design: ir.Design) -> None:
+    def __init__(
+        self,
+        js: JScreen,
+        controller: str,
+        design: ir.Design,
+        parts: dict[str, str] | None = None,
+    ) -> None:
         self.js = js
+        self.parts = parts or {}  # include part name -> its FXML on the class path
         self.design = design
         self.controller = controller
         self.imports: set[str] = set()
@@ -253,6 +260,12 @@ class _ScreenWriter:
 
     def document(self) -> str:
         root = self.element(self.js.screen.root, None, "root", self.js.screen.name, (True, True))
+        if self.js.screen.part:
+            # a part brings its own styles; colour variables come from the screen around it
+            root.attrs.append(("stylesheets", f"@{self.js.css_name}.css"))
+            classes = [v for k, v in root.attrs if k == "styleClass"]
+            root.attrs = [(k, v) for k, v in root.attrs if k != "styleClass"]
+            root.attrs.append(("styleClass", ",".join([*classes, "p2fx-part"])))
         root.attrs.insert(0, ("fx:controller", self.controller))
         root.attrs.insert(0, ("xmlns:fx", "http://javafx.com/fxml/1"))
         root.attrs.insert(0, ("xmlns", "http://javafx.com/javafx/11"))
@@ -290,14 +303,17 @@ class _ScreenWriter:
     ) -> _Element:
         """`resizes`: whether the node can change size at run time (horizontal, vertical)."""
         control = self.controls.get(node.id)
-        if control is not None and control.control_class:
+        if node.include and parent is not None:
+            # the part's own FXML; it is drawn and styled there (SPEC 3.1)
+            if node.include not in self.parts:
+                raise GenerationError(f"{path}: include part {node.include} has no FXML")
+            element = _Element("fx:include", [("source", self.parts[node.include])])
+        elif control is not None and control.control_class:
             element = self.control_element(node, control, path)
         elif node.kind in (ir.NodeKind.FRAME, ir.NodeKind.GROUP) or (
             control is not None and control.role in CONTAINER_ROLES
         ):
             element = self.container(node, path, resizes)
-            if control is not None and control.role is Role.INCLUDE:
-                self.note("include rolü düz kapsayıcı olarak çizildi", 8, path)
         elif node.kind is ir.NodeKind.TEXT:
             element = self.text_element(node, path)
         elif node.kind is ir.NodeKind.BOOL and not node.path:
@@ -1605,8 +1621,11 @@ def _css_pos(vertical: str, horizontal: str) -> str:
     return pos.lower().replace("_", "-")
 
 
-def render_screen(js: JScreen, controller: str, design: ir.Design) -> ScreenOutput:
-    writer = _ScreenWriter(js, controller, design)
+def render_screen(
+    js: JScreen, controller: str, design: ir.Design, parts: dict[str, str] | None = None
+) -> ScreenOutput:
+    """`parts`: include part name -> the part's FXML as a class path resource."""
+    writer = _ScreenWriter(js, controller, design, parts)
     fxml = writer.document()
     return ScreenOutput(fxml, writer.css(), sorted(writer.messages.items()), writer.notes)
 
