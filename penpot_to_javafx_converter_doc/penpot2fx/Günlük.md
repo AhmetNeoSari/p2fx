@@ -50,3 +50,10 @@ durum: aktif
   - canlı tablo ve listeler (`ListChange`, `ListFeed`).
 
   Mock tabloyu tasarımın satırlarıyla dolduruyor, her durum backend olmadan gösteriliyor. 309 test. Kararlar → [[ADR-014 Veri koleksiyonlar]], JavaFX tablo bulguları → [[JavaFX stil davranışı]].
+- Kullanıcı yeni bir örnek ekledi (`Yeni_Dosya.penpot`, denizcilik HMI operatör konsolu) ve "devam" dedi. Dosya testlere girdi; Penpot 2.20/MCP dosyasının farkları → [[Penpot dosya formatı]].
+- [[Stage 10 - Doğrulama]] bitti (`stage-10`):
+  - `p2fx verify`: derleme, testler, ekran resimleri, referansla fark resimleri, `verify/verify-report.md`;
+  - her ekran için örnek ViewModel testi (JUnit 5, bir kez yazılır);
+  - rapordaki "Sıradaki işler" tasarıma göre.
+
+  Satış panosu tek komutla %1,52 farkla geçiyor. 322 test. Kararlar → [[ADR-015 Doğrulama ve örnek testler]].

@@ -60,3 +60,11 @@ Birim dönüşümlü şekillerde compact düzen `points`'i yazmaz ve okurken `se
 - **Metin parçaları** `fontFamily`, metin olarak `fontWeight` ("600"), `fontStyle`, metin olarak `lineHeight` ("1.2") ve `textTransform` taşıyor. Satış panosundaki büyük sayılar Karla 600.
 - **Board resimleri** (`thumbnails`) `frame/<sayfa>/<board>` anahtarıyla, `mediaId` depolama nesnesine gidiyor. Satış panosunda 259 kayıt; Prototype'ta her ekranın resmi yok.
 
+
+## Penpot 2.20 ve MCP ile yapılmış dosya (Stage 10)
+Kullanıcının eklediği `samples/public/Yeni_Dosya.penpot` (denizcilik HMI operatör konsolu, SHA-256 `a46566a8`):
+- `penpot/2.20.1-RC2`, düzen sürüm 1. 4098 şekil, 2 sayfa. Özellikler arasında `design-tokens/v1`, `variants/v1`, `fdata/path-data`.
+- **Path şekillerinde `x`, `y`, `width`, `height` yok**; yalnızca `selrect`, `points` ve `content` var. `content` komut listesi değil, SVG path metni (`"M2143.75,384.25L..."`). Okuyucu ikisini de çözüyor; 420 simge doğru çiziliyor.
+- **Board resmi yok:** 48 `thumbnails` kaydının hepsi bileşen resmi (`tag: component`), ekranlarınki yok. Satış panosunda ekran resimleri vardı. Bu dosyada görsel karşılaştırma için referansı kullanıcı Penpot'tan dışa aktarmalı.
+- Katman adlarında `rol:kimlik` yok, ekranlar 1920x1080. 79 tıklanabilir öğe (`navigate`, `open-overlay`) rolsüz kalıyor. Hiçbir board'da flex/grid yok; ekranlar pencereyle büyümüyor.
+- Yazı tipleri IBM Plex Sans (3094 parça) ve IBM Plex Mono (418).

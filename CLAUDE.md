@@ -24,9 +24,9 @@ env -u PYTHONPATH .venv/bin/pip install -r requirements-dev.txt
 env -u PYTHONPATH .venv/bin/pip install --no-build-isolation --no-deps -e .
 
 # Test, lint, tip denetimi
-env -u PYTHONPATH .venv/bin/pytest                    # ~140 sn; örnek dosyalar / JDK yoksa ilgili testler atlanır
-env -u PYTHONPATH .venv/bin/pytest -m "not slow"      # ~10 sn; büyük örnekleri okumaz, Maven çalıştırmaz
-env -u PYTHONPATH .venv/bin/pytest -m java            # ~130 sn; üretilen projeyi mvn + JDK 11 ile derleyip sürer, yerleşimi, görüntüyü, Tab sırasını, gezinmeyi ölçer
+env -u PYTHONPATH .venv/bin/pytest                    # ~215 sn; örnek dosyalar / JDK yoksa ilgili testler atlanır
+env -u PYTHONPATH .venv/bin/pytest -m "not slow"      # ~13 sn; büyük örnekleri okumaz, Maven çalıştırmaz
+env -u PYTHONPATH .venv/bin/pytest -m java            # ~180 sn; üretilen projeyi mvn + JDK 11 ile derleyip sürer, yerleşimi, görüntüyü, Tab sırasını, gezinmeyi ölçer
 # P2FX_TEST_FONTS=<klasör>: satış panosu testleri o klasördeki TTF'leri gömer (Poppins repoda yok)
 env -u PYTHONPATH .venv/bin/ruff check .
 env -u PYTHONPATH .venv/bin/ruff format --check .     # düzeltmek için: ruff format .
@@ -49,6 +49,7 @@ mvn -version                                            # 3.9.9, ~/.local/bin/mv
 # Üret, derle, çalıştır (çıktıyı scratchpad'e ver; pencere açar, DISPLAY gerekir)
 env -u PYTHONPATH .venv/bin/p2fx generate tasarim.penpot --out /tmp/.../proje
 env -u PYTHONPATH .venv/bin/p2fx diff tasarim.penpot --out /tmp/.../proje --patch   # yazmaz
+env -u PYTHONPATH .venv/bin/p2fx verify [tasarim.penpot] --out /tmp/.../proje       # mvn (PATH'te) + testler + ekran resimleri/farkları -> proje/verify/
 (cd /tmp/.../proje && mvn -q package && java -jar app/target/myapp.jar)
 ```
 
@@ -82,7 +83,9 @@ src/penpot2fx/             araç (Python 3.12, src düzeni)
   lint.py rules.py         `p2fx lint`, `p2fx rules`
   generators/              IR -> dosyalar (javamodel, fxml, project, report)
   templates/               Jinja şablonları (contract, frontend, mock, backend, app, maven)
-  writer.py                lock dosyası, bütün yazma, sahiplik
+  verify.py                `p2fx verify`: derleme, surefire sayımı, ekran karşılaştırma, verify-report.md
+  java/ScreenCheck.java    verify'ın ekran resmi/fark programı (araçla gelir, projeye girmez)
+  writer.py                lock dosyası, bütün yazma, sahiplik (generated / user / example)
   regen.py                 yeniden üretim: kaybolan adlar, silinenler, sahipsiz dosyalar
 tests/                     pytest; conftest.py örnek dosya fixture'ı
   penpot_factory.py        1/2/3 düzeninde .penpot yazan yardımcı (Penpot yazıcısının taklidi)

@@ -17,5 +17,5 @@ Kaynak: `SPEC.md` Bölüm 10.2. Her aşama çalışan bir şey bırakır; kabul 
 - [x] [[Stage 07 - Kontroller]]: Klavyeyle gezilebilir. Bütün durumlar görünür.
 - [x] [[Stage 08 - Gezinme]]: Prototip bağları uygulamada çalışır
 - [x] [[Stage 09 - Veri]]: Mock tabloyu doldurur. Backend olmadan her durum gösterilebilir.
-- [ ] [[Stage 10 - Doğrulama]]: Tek komutla sonuç ve fark görselleri
+- [x] [[Stage 10 - Doğrulama]]: Tek komutla sonuç ve fark görselleri
 - [ ] [[Stage 11 - Taşıma]]: Ağ kapalıyken temiz klasörde kurulup proje üretir ve derler; bütün ikililer glibc 2.28 ile çalışır
