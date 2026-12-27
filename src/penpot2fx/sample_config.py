@@ -101,6 +101,7 @@ def render_sample_config(design: ir.Design) -> str:
         "# overrides:                          # katman adını değiştirmeden rol verme",
         '#   "Dashboard/Rectangle 12": { role: button, id: refresh }',
         '#   "id:<şekil kimliği>": { role: screen, id: SalesDashboard }',
+        '#   "Sayfa/id:<şekil kimliği>": { role: dialog, id: Filters }  # kopya sayfalarda',
     ]
     return "\n".join(lines) + "\n"
 

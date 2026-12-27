@@ -209,10 +209,25 @@ def test_ambiguous_override_lists_candidates(tmp_path: Path) -> None:
     assert len([e for e in errors if "config-reference" in e]) == 1
     message = next(e for e in errors if "config-reference" in e)
     assert "2 şekle uyuyor" in message
-    assert "Main / Settings / Rectangle 12 (id:" in message
-    assert "Main / Other / Rectangle 12 (id:" in message
+    assert "Main / Settings / Rectangle 12 (Main/id:" in message
+    assert "Main / Other / Rectangle 12 (Main/id:" in message
     assert "[p2fx.yaml:2]" in message
-    assert "id:<şekil kimliği>" in message
+    assert "Sayfa/id:<şekil kimliği>" in message
+
+
+def test_override_by_page_and_id_when_a_page_was_copied(tmp_path: Path) -> None:
+    """A duplicated page keeps the shape ids: 'id:' matches both, 'Page/id:' one."""
+    b = DesignBuilder()
+    f = b.file("Copied")
+    shared = b.new_id()
+    for name in ("Light", "Dark"):
+        page = b.page(f, name)
+        board = b.add(page, "frame", f"screen:{name}", w=200, h=100)
+        b.add(page, "rect", "Box", board, x=10, y=10, w=50, h=30, id=shared)
+    both = _analyze(b, tmp_path, f'overrides:\n  "id:{shared}": {{ role: button, id: go }}\n')
+    assert any("2 şekle uyuyor" in e for e in _errors(both))
+    one = _analyze(b, tmp_path, f'overrides:\n  "Dark/id:{shared}": {{ role: button, id: go }}\n')
+    assert not _errors(one)
 
 
 def test_override_by_id_and_unknown_override(tmp_path: Path) -> None:
@@ -389,7 +404,8 @@ def test_action_kinds(
     if nav is None:
         assert action.navigation is None
     else:
-        assert action.navigation == ir.Navigation(nav, target)
+        assert action.navigation is not None
+        assert (action.navigation.kind, action.navigation.target) == (nav, target)
     if interaction and interaction.get("destination") == "other":
         assert "navigation-target" in _codes(analysis)
 

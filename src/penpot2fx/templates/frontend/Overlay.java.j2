@@ -1,0 +1,77 @@
+// {{ note }}
+package {{ p.frontend }};
+
+import java.util.Objects;
+
+/**
+ * Where a dialog opens over the screen: the overlay settings of the Penpot link. Plain data,
+ * so ViewModels can pass it to {@link Navigator}; {@link FxNavigator} places the dialog.
+ */
+public final class Overlay {
+    /** Penpot's overlay positions; MANUAL is an offset from the anchor's top left corner. */
+    public enum Position {
+        CENTER, TOP_LEFT, TOP_CENTER, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_CENTER, BOTTOM_RIGHT, MANUAL
+    }
+
+    /** Centred in the window over a dimmed background: a plain modal dialog. */
+    public static final Overlay DIALOG = new Overlay(Position.CENTER, null, 0, 0, true, false);
+
+    private final Position position;
+    private final String anchor;
+    private final double x;
+    private final double y;
+    private final boolean dimmed;
+    private final boolean closeOnClickOutside;
+
+    private Overlay(Position position, String anchor, double x, double y, boolean dimmed,
+            boolean closeOnClickOutside) {
+        this.position = Objects.requireNonNull(position, "position");
+        this.anchor = anchor;
+        this.x = x;
+        this.y = y;
+        this.dimmed = dimmed;
+        this.closeOnClickOutside = closeOnClickOutside;
+    }
+
+    /**
+     * {@code anchor}: style class of the node the position is relative to; null for the
+     * window. {@code x}, {@code y}: the offset for {@link Position#MANUAL}.
+     */
+    public static Overlay at(Position position, String anchor, double x, double y) {
+        return new Overlay(position, anchor, x, y, false, false);
+    }
+
+    /** The screen under the dialog is darkened (Penpot "background overlay"). */
+    public Overlay dimmed() {
+        return new Overlay(position, anchor, x, y, true, closeOnClickOutside);
+    }
+
+    /** A click outside the dialog closes it. */
+    public Overlay closeOnClickOutside() {
+        return new Overlay(position, anchor, x, y, dimmed, true);
+    }
+
+    public Position position() {
+        return position;
+    }
+
+    public String anchor() {
+        return anchor;
+    }
+
+    public double x() {
+        return x;
+    }
+
+    public double y() {
+        return y;
+    }
+
+    public boolean isDimmed() {
+        return dimmed;
+    }
+
+    public boolean closesOnClickOutside() {
+        return closeOnClickOutside;
+    }
+}

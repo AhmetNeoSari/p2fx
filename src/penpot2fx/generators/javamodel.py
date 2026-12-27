@@ -7,11 +7,13 @@ that does not compile.
 
 from __future__ import annotations
 
+import hashlib
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Final
 
 from penpot2fx import ir
+from penpot2fx.analyzer.convert import fmt
 from penpot2fx.diagnostics import Diagnostics
 from penpot2fx.identifiers import JAVA_KEYWORDS, ascii_fold, camel_case, kebab_case
 from penpot2fx.javatypes import BUILTINS, CONTAINERS, PRIMITIVES, JavaType
@@ -118,6 +120,23 @@ _PRIMITIVE_PROPERTY: Final = {
         '""',
     ),
 }
+
+
+def anchor_class(node_id: str) -> str:
+    """Style class of a node that an overlay is placed against (FXML and ViewModel agree)."""
+    return "p2fx-anchor-" + hashlib.sha256(node_id.encode("utf-8")).hexdigest()[:12]
+
+
+def overlay_expression(overlay: ir.OverlayPlacement) -> str:
+    """Java for the overlay's placement: Overlay.at(...) with its options."""
+    position = overlay.position.upper().replace("-", "_")
+    anchor = java_string(anchor_class(overlay.anchor)) if overlay.anchor else "null"
+    text = f"Overlay.at(Overlay.Position.{position}, {anchor}, {fmt(overlay.x)}, {fmt(overlay.y)})"
+    if overlay.dimmed:
+        text += ".dimmed()"
+    if overlay.close_outside:
+        text += ".closeOnClickOutside()"
+    return text
 
 
 class GenerationError(Exception):
@@ -632,10 +651,15 @@ class _Builder:
         target = self._target(nav.target)
         if nav.kind is ir.NavigationKind.GO_TO and target:
             return f"navigator.goTo(Screen.{target});"
-        if nav.kind is ir.NavigationKind.OPEN_DIALOG and target:
-            return f"navigator.openDialog(Screen.{target});"
+        if nav.kind in (ir.NavigationKind.OPEN_DIALOG, ir.NavigationKind.TOGGLE_DIALOG) and target:
+            method = "openDialog" if nav.kind is ir.NavigationKind.OPEN_DIALOG else "toggleDialog"
+            if nav.overlay is None:
+                return f"navigator.{method}(Screen.{target});"
+            return f"navigator.{method}(Screen.{target}, {overlay_expression(nav.overlay)});"
         if nav.kind is ir.NavigationKind.CLOSE_DIALOG:
-            return "navigator.closeDialog();"
+            return (
+                f"navigator.closeDialog(Screen.{target});" if target else "navigator.closeDialog();"
+            )
         if nav.kind is ir.NavigationKind.OPEN_URL:
             return f"navigator.openUrl({java_string(nav.url or '')});"
         return "navigator.back();"

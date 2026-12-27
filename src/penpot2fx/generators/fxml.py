@@ -18,7 +18,7 @@ from xml.sax.saxutils import quoteattr
 from penpot2fx import ir
 from penpot2fx.analyzer.convert import fmt
 from penpot2fx.generators.files import GENERATED_NOTE
-from penpot2fx.generators.javamodel import JControl, JScreen
+from penpot2fx.generators.javamodel import JControl, JScreen, anchor_class
 from penpot2fx.naming import Role
 
 CONTAINER_ROLES: Final = frozenset({Role.FORM, Role.INCLUDE, Role.SCREEN, Role.DIALOG})
@@ -220,6 +220,13 @@ class _ScreenWriter:
         self.notes: list[Note] = []
         self.classes: dict[str, str] = {}
         self.controls = {c.node.id: c for c in js.controls}
+        # nodes that overlays are placed against, on any screen (SPEC 5.4)
+        self.anchors = {
+            a.navigation.overlay.anchor
+            for screen in design.screens
+            for a in screen.actions
+            if a.navigation and a.navigation.overlay and a.navigation.overlay.anchor
+        }
 
     # -- helpers -------------------------------------------------------------------------
 
@@ -308,6 +315,11 @@ class _ScreenWriter:
             element.attrs.insert(0, ("fx:id", control.java_name))
         if node.id in self.effects:
             element.text_children.append(self.effects[node.id])
+        if node.id in self.anchors:
+            # FXML splits a list attribute at commas
+            classes = [v for k, v in element.attrs if k == "styleClass"]
+            element.attrs = [(k, v) for k, v in element.attrs if k != "styleClass"]
+            element.attrs.append(("styleClass", ",".join([*classes, anchor_class(node.id)])))
         if node.style.hidden:
             element.attrs += [("visible", "false"), ("managed", "false")]
         if node.rotation:

@@ -188,6 +188,8 @@ class _Analyzer:
                             index[f"{label}/{shape.name}"].append((page, shape))
             for shape in page.shapes.values():
                 index[f"id:{shape.id}"].append((page, shape))
+                # shape ids are unique only within a page: a copied page repeats them
+                index[f"{page.name}/id:{shape.id}"].append((page, shape))
                 index[shape.name].append((page, shape))
         return index
 
@@ -208,12 +210,13 @@ class _Analyzer:
                 )
                 continue
             if len(matches) > 1:
-                listing = "; ".join(f"{p.describe(s)} (id:{s.id})" for p, s in matches[:8])
+                listing = "; ".join(f"{p.describe(s)} ({p.name}/id:{s.id})" for p, s in matches[:8])
                 self._yaml_error(
                     f"overrides: '{key}' {len(matches)} şekle uyuyor: {listing}",
                     "overrides",
                     key,
-                    hint="anahtarı 'id:<şekil kimliği>' biçiminde yazın",
+                    hint="anahtarı 'Sayfa/id:<şekil kimliği>' biçiminde yazın (kimlik yalnızca "
+                    "sayfa içinde benzersizdir)",
                 )
                 continue
             page, shape = matches[0]
@@ -475,7 +478,18 @@ class _Analyzer:
             elif event != "click":
                 report(
                     "unsupported-event",
-                    f"'{event}' olayı henüz desteklenmiyor; yalnızca click çevrilir",
+                    f"'{event}' olayı desteklenmiyor; yalnızca click çevrilir",
+                )
+            animation = interaction.get("animation")
+            if isinstance(animation, dict) and animation.get("animationType"):
+                # SPEC 5.4: transitions are left out in the first version and reported
+                self.diagnostics.info(
+                    "animation-ignored",
+                    f"'{animation.get('animationType')}' geçiş animasyonu yok sayıldı; "
+                    "ekran ya da overlay hemen açılır",
+                    page.describe(shape),
+                    shape_id=shape.id,
+                    penpot=True,
                 )
             if (
                 self.assignments.get((page.id, shape.id)) is None
@@ -703,7 +717,8 @@ class _Analyzer:
                 if action == "prev-screen":
                     return ir.Navigation(ir.NavigationKind.BACK)
                 if action == "close-overlay":
-                    return ir.Navigation(ir.NavigationKind.CLOSE_DIALOG, target)
+                    # no destination: the overlay the link is in, which is this screen
+                    return ir.Navigation(ir.NavigationKind.CLOSE_DIALOG, target or ctx.name)
                 if action == "open-url":
                     return ir.Navigation(
                         ir.NavigationKind.OPEN_URL, url=str(interaction.get("url", ""))
@@ -719,13 +734,68 @@ class _Analyzer:
                             penpot=True,
                         )
                         continue
+                    if action == "navigate":
+                        return ir.Navigation(ir.NavigationKind.GO_TO, target)
                     kind = (
-                        ir.NavigationKind.GO_TO
-                        if action == "navigate"
-                        else ir.NavigationKind.OPEN_DIALOG
+                        ir.NavigationKind.OPEN_DIALOG
+                        if action == "open-overlay"
+                        else ir.NavigationKind.TOGGLE_DIALOG
                     )
-                    return ir.Navigation(kind, target)
+                    placement = self._placement(ctx, shape, interaction)
+                    return ir.Navigation(kind, target, overlay=placement)
         return None
+
+    def _placement(
+        self, ctx: _ScreenContext, shape: Shape, interaction: dict[str, Any]
+    ) -> ir.OverlayPlacement:
+        """Penpot's calc-overlay-position (common/types/shape/interactions.cljc): a manual
+        position is an offset from the frame of the link's shape (the shape itself when it
+        is a board); the other positions align the overlay inside `positionRelativeTo`,
+        or inside the window when that is the screen or missing."""
+        position = str(interaction.get("overlayPosType") or "center")
+        if position not in ir.OVERLAY_POSITIONS:
+            self.diagnostics.warn(
+                "value-unknown",
+                f"tanınmayan overlay konumu '{position}'; ortalandı",
+                ctx.page.describe(shape),
+                shape_id=shape.id,
+            )
+            position = "center"
+        x = y = 0.0
+        if position == "manual":
+            frame = shape if shape.type == "frame" else ctx.page.shapes.get(shape.frame_id or "")
+            anchor = self._anchor(ctx, frame)
+            offset = interaction.get("overlayPosition")
+            if isinstance(offset, dict):
+                x, y = convert.num(offset.get("x")), convert.num(offset.get("y"))
+        else:
+            relative = interaction.get("positionRelativeTo")
+            anchor = self._anchor(ctx, ctx.page.shapes.get(str(relative)) if relative else None)
+        return ir.OverlayPlacement(
+            position,
+            anchor,
+            x,
+            y,
+            dimmed=interaction.get("backgroundOverlay") is True,
+            close_outside=interaction.get("closeClickOutside") is True,
+        )
+
+    def _anchor(self, ctx: _ScreenContext, shape: Shape | None) -> str | None:
+        """The drawn node an overlay is placed against: `shape`, or the control around it
+        (a control's parts are not separate nodes). None: the screen itself, or a shape
+        outside it."""
+        if shape is None:
+            return None
+        chain = ctx.page.ancestry(shape)
+        ids = [s.id for s in chain]
+        if ctx.board.id not in ids:
+            return None
+        inside = chain[ids.index(ctx.board.id) + 1 :]
+        for part in inside:
+            assignment = self.assignments.get((ctx.page.id, part.id))
+            if assignment is not None and assignment.role not in CONTAINER_ROLES:
+                return part.id
+        return inside[-1].id if inside else None
 
     def _action(
         self, ctx: _ScreenContext, control: _Control, fields: list[ir.FieldSpec]

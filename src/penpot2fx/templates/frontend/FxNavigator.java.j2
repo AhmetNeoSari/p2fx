@@ -2,35 +2,55 @@
 package {{ p.frontend }};
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
+import javafx.geometry.Bounds;
+import javafx.scene.Node;
+import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.control.ScrollPane;
-import javafx.stage.Modality;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
+import javafx.scene.input.MouseEvent;
+import javafx.scene.layout.Pane;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
 import javafx.stage.Stage;
 
 /**
  * {@link Navigator} on a JavaFX stage. Views are created once and kept. Each screen sits in a
  * scroll pane: the screen grows with the window and scrolls once the window is smaller than
  * the screen's minimum size (fixed parts of the design).
+ *
+ * <p>Dialogs open in the same window, over the screen, as Penpot shows overlays, placed by
+ * their {@link Overlay}. A dimmed or close-on-click-outside dialog is modal, as in Penpot: a
+ * backdrop keeps clicks away from the screen beneath and Tab stays inside the dialog. Any
+ * other dialog leaves the screen usable, so the link that toggles it still works.
  */
 public final class FxNavigator implements Navigator {
+    /** Penpot's overlay background (viewer.scss: rgb(0 0 0 / 0.2)). */
+    private static final String DIMMED = "-fx-background-color: rgba(0, 0, 0, 0.2);";
+
     private final Stage stage;
     private final Consumer<String> urlOpener;
     private final Map<Screen, LoadedView> views = new EnumMap<>(Screen.class);
     private final Map<Screen, ScrollPane> frames = new EnumMap<>(Screen.class);
-    private final Map<Screen, Stage> dialogStages = new EnumMap<>(Screen.class);
     private final Deque<Screen> history = new ArrayDeque<>();
-    private final Deque<Stage> openDialogs = new ArrayDeque<>();
+    private final StackPane layers = new StackPane();
+    private final OverlayLayer overlays = new OverlayLayer();
     private ViewFactory factory;
     private Screen current;
 
     public FxNavigator(Stage stage, Consumer<String> urlOpener) {
         this.stage = Objects.requireNonNull(stage, "stage");
         this.urlOpener = Objects.requireNonNull(urlOpener, "urlOpener");
+        layers.getStyleClass().add("p2fx-layers");
+        layers.addEventFilter(KeyEvent.KEY_PRESSED, this::keepTabInDialog);
     }
 
     public void attach(ViewFactory viewFactory) {
@@ -46,6 +66,11 @@ public final class FxNavigator implements Navigator {
         return current;
     }
 
+    /** Whether {@code screen} is open as a dialog. */
+    public boolean isDialogOpen(Screen screen) {
+        return overlays.find(screen) != null;
+    }
+
     public LoadedView view(Screen screen) {
         if (factory == null) {
             throw new IllegalStateException("attach(ViewFactory) was not called");
@@ -53,7 +78,7 @@ public final class FxNavigator implements Navigator {
         return views.computeIfAbsent(screen, factory::create);
     }
 
-    /** The scroll pane around a screen: the root of its window. */
+    /** The scroll pane around a screen. */
     public ScrollPane frame(Screen screen) {
         return frames.computeIfAbsent(screen, key -> {
             ScrollPane scroll = new ScrollPane(view(key).root());
@@ -74,6 +99,7 @@ public final class FxNavigator implements Navigator {
             return;
         }
         if (screen == current) {
+            closeAllDialogs();
             return;
         }
         if (current != null) {
@@ -91,32 +117,59 @@ public final class FxNavigator implements Navigator {
 
     @Override
     public void openDialog(Screen screen) {
-        LoadedView view = view(screen);
-        Stage dialog = dialogStages.computeIfAbsent(screen, key -> {
-            Stage created = new Stage();
-            created.initOwner(stage);
-            created.initModality(Modality.WINDOW_MODAL);
-            created.setTitle(key.title());
-            created.setScene(new Scene(frame(key), key.width(), key.height()));
-            created.setOnHidden(event -> {
-                openDialogs.remove(created);
-                view.viewModel().deactivate();
-            });
-            return created;
-        });
-        if (dialog.isShowing()) {
+        openDialog(screen, Overlay.DIALOG);
+    }
+
+    @Override
+    public void openDialog(Screen screen, Overlay overlay) {
+        Objects.requireNonNull(overlay, "overlay");
+        if (isDialogOpen(screen) || screen == current) {
             return;
         }
-        openDialogs.push(dialog);
+        LoadedView view = view(screen);
+        Region backdrop = null;
+        if (overlay.isDimmed() || overlay.closesOnClickOutside()) {
+            backdrop = new Region();
+            backdrop.getStyleClass().add("p2fx-backdrop");
+            backdrop.setStyle(overlay.isDimmed() ? DIMMED : "-fx-background-color: transparent;");
+            // the backdrop takes every click meant for the screen beneath
+            backdrop.addEventHandler(MouseEvent.ANY, MouseEvent::consume);
+            if (overlay.closesOnClickOutside()) {
+                backdrop.addEventHandler(MouseEvent.MOUSE_CLICKED, event -> closeDialog(screen));
+            }
+        }
+        Entry entry = new Entry(screen, overlay, backdrop, frame(screen), layers.getScene());
+        overlays.open(entry);
         view.viewModel().activate();
-        dialog.show();
+        // the scroll pane puts the dialog's content into the scene when its skin is made
+        entry.frame.applyCss();
+        focusFirst(entry.frame);
+    }
+
+    @Override
+    public void toggleDialog(Screen screen, Overlay overlay) {
+        if (isDialogOpen(screen)) {
+            closeDialog(screen);
+        } else {
+            openDialog(screen, overlay);
+        }
     }
 
     @Override
     public void closeDialog() {
-        Stage top = openDialogs.peek();
+        Entry top = overlays.top();
         if (top != null) {
-            top.hide();
+            close(top);
+        }
+    }
+
+    @Override
+    public void closeDialog(Screen screen) {
+        Entry entry = overlays.find(screen);
+        if (entry != null) {
+            close(entry);
+        } else {
+            closeDialog();
         }
     }
 
@@ -125,18 +178,217 @@ public final class FxNavigator implements Navigator {
         urlOpener.accept(url);
     }
 
+    private void close(Entry entry) {
+        overlays.close(entry);
+        view(entry.screen).viewModel().deactivate();
+        if (entry.focusBefore != null && entry.focusBefore.getScene() != null) {
+            entry.focusBefore.requestFocus();
+        }
+    }
+
+    private void closeAllDialogs() {
+        for (Entry top = overlays.top(); top != null; top = overlays.top()) {
+            close(top);
+        }
+    }
+
     private void show(Screen screen) {
+        // Penpot closes the overlays when the screen changes
+        closeAllDialogs();
         LoadedView next = view(screen);
         if (current != null) {
             view(current).viewModel().deactivate();
         }
-        Scene scene = stage.getScene();
-        if (scene == null) {
-            stage.setScene(new Scene(frame(screen), screen.width(), screen.height()));
-        } else {
-            scene.setRoot(frame(screen));
+        layers.getChildren().setAll(frame(screen), overlays);
+        if (layers.getScene() == null) {
+            if (stage.getScene() == null) {
+                stage.setScene(new Scene(layers, screen.width(), screen.height()));
+            } else {
+                stage.getScene().setRoot(layers);
+            }
         }
         current = screen;
         next.viewModel().activate();
+    }
+
+    // -- keyboard ---------------------------------------------------------------------------
+
+    private void keepTabInDialog(KeyEvent event) {
+        Entry top = overlays.top();
+        if (top == null || top.backdrop == null || event.getCode() != KeyCode.TAB
+                || event.isControlDown()) {
+            return;
+        }
+        event.consume();
+        List<Node> stops = new ArrayList<>();
+        collectStops(top.frame, stops);
+        if (stops.isEmpty()) {
+            return;
+        }
+        int index = -1;
+        Scene scene = layers.getScene();
+        for (Node node = scene == null ? null : scene.getFocusOwner(); node != null && index < 0;
+                node = node.getParent()) {
+            index = stops.indexOf(node);
+        }
+        int step = event.isShiftDown() ? -1 : 1;
+        int next = index < 0 ? (step > 0 ? 0 : stops.size() - 1)
+                : (index + step + stops.size()) % stops.size();
+        stops.get(next).requestFocus();
+    }
+
+    private static void focusFirst(Parent frame) {
+        List<Node> stops = new ArrayList<>();
+        collectStops(frame, stops);
+        if (!stops.isEmpty()) {
+            stops.get(0).requestFocus();
+        }
+    }
+
+    // focus traversable, shown and enabled nodes in Tab order (children order)
+    private static void collectStops(Parent parent, List<Node> stops) {
+        if (parent instanceof ScrollPane) {
+            // the content is in the skin, which may not exist yet
+            Node content = ((ScrollPane) parent).getContent();
+            if (content instanceof Parent && content.isVisible() && !content.isDisabled()) {
+                collectStops((Parent) content, stops);
+            }
+            return;
+        }
+        for (Node child : parent.getChildrenUnmodifiable()) {
+            if (!child.isVisible() || child.isDisabled()) {
+                continue;
+            }
+            if (child.isFocusTraversable()) {
+                stops.add(child);
+            } else if (child instanceof Parent) {
+                collectStops((Parent) child, stops);
+            }
+        }
+    }
+
+    // -- dialogs ----------------------------------------------------------------------------
+
+    private static final class Entry {
+        final Screen screen;
+        final Overlay overlay;
+        final Region backdrop; // null: not modal
+        final ScrollPane frame;
+        final Node focusBefore;
+
+        Entry(Screen screen, Overlay overlay, Region backdrop, ScrollPane frame, Scene scene) {
+            this.screen = screen;
+            this.overlay = overlay;
+            this.backdrop = backdrop;
+            this.frame = frame;
+            this.focusBefore = scene == null ? null : scene.getFocusOwner();
+        }
+    }
+
+    /** The open dialogs over the screen, bottom to top; places them on every layout pass. */
+    private final class OverlayLayer extends Pane {
+        private final List<Entry> entries = new ArrayList<>();
+
+        OverlayLayer() {
+            // with no dialog open, clicks go through to the screen
+            setPickOnBounds(false);
+            getStyleClass().add("p2fx-overlays");
+        }
+
+        void open(Entry entry) {
+            entries.add(entry);
+            if (entry.backdrop != null) {
+                getChildren().add(entry.backdrop);
+            }
+            getChildren().add(entry.frame);
+        }
+
+        void close(Entry entry) {
+            entries.remove(entry);
+            getChildren().remove(entry.frame);
+            if (entry.backdrop != null) {
+                getChildren().remove(entry.backdrop);
+            }
+        }
+
+        Entry top() {
+            return entries.isEmpty() ? null : entries.get(entries.size() - 1);
+        }
+
+        Entry find(Screen screen) {
+            for (Entry entry : entries) {
+                if (entry.screen == screen) {
+                    return entry;
+                }
+            }
+            return null;
+        }
+
+        @Override
+        protected void layoutChildren() {
+            double width = getWidth();
+            double height = getHeight();
+            for (Entry entry : entries) {
+                if (entry.backdrop != null) {
+                    entry.backdrop.resizeRelocate(0, 0, width, height);
+                }
+                double w = entry.screen.width();
+                double h = entry.screen.height();
+                Bounds box = anchorBounds(entry.overlay.anchor());
+                double minX = box == null ? 0 : box.getMinX();
+                double minY = box == null ? 0 : box.getMinY();
+                double spareX = (box == null ? width : box.getWidth()) - w;
+                double spareY = (box == null ? height : box.getHeight()) - h;
+                double x;
+                double y;
+                switch (entry.overlay.position()) {
+                    case MANUAL:
+                        x = minX + entry.overlay.x();
+                        y = minY + entry.overlay.y();
+                        break;
+                    case TOP_LEFT:
+                        x = minX;
+                        y = minY;
+                        break;
+                    case TOP_CENTER:
+                        x = minX + spareX / 2;
+                        y = minY;
+                        break;
+                    case TOP_RIGHT:
+                        x = minX + spareX;
+                        y = minY;
+                        break;
+                    case BOTTOM_LEFT:
+                        x = minX;
+                        y = minY + spareY;
+                        break;
+                    case BOTTOM_CENTER:
+                        x = minX + spareX / 2;
+                        y = minY + spareY;
+                        break;
+                    case BOTTOM_RIGHT:
+                        x = minX + spareX;
+                        y = minY + spareY;
+                        break;
+                    default:
+                        x = minX + spareX / 2;
+                        y = minY + spareY / 2;
+                        break;
+                }
+                entry.frame.resizeRelocate(snapPositionX(x), snapPositionY(y), w, h);
+            }
+        }
+
+        // the anchor node's box in this layer's coordinates; null: the whole window
+        private Bounds anchorBounds(String anchor) {
+            if (anchor == null) {
+                return null;
+            }
+            Node node = layers.lookup("." + anchor);
+            if (node == null || node.getScene() == null) {
+                return null;
+            }
+            return sceneToLocal(node.localToScene(node.getLayoutBounds()));
+        }
     }
 }

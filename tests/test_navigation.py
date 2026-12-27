@@ -1,0 +1,213 @@
+"""Stage 8: prototype links (navigate, back, overlays, URL) in the generated application.
+
+Overlay positions follow Penpot's calc-overlay-position: a manual position is an offset
+from the frame of the link's shape (the shape itself when it is a board); the other
+positions align the overlay inside `positionRelativeTo`, or inside the window.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from penpot2fx import ir
+from penpot2fx.analyzer import analyze
+from penpot2fx.analyzer.core import Analysis
+from penpot2fx.cli import main
+from penpot2fx.config import parse_config
+from penpot2fx.errors import ExitCode
+from penpot2fx.generators.javamodel import anchor_class
+from penpot2fx.reader import read_package
+from penpot_factory import (
+    BLUE,
+    NAVIGATION_YAML,
+    DesignBuilder,
+    _link,
+    build_navigation,
+    text_content,
+)
+from test_java_build import _run, jdk  # noqa: F401
+from test_layout import _generate_and_build
+
+
+def _analysis(builder: DesignBuilder, tmp_path: Path, yaml: str = NAVIGATION_YAML) -> Analysis:
+    return analyze(read_package(builder.write_v1(tmp_path / "d.penpot")), parse_config(yaml))
+
+
+def _actions(analysis: Analysis, screen: str) -> dict[str, ir.ActionSpec]:
+    found = analysis.design.screen(screen)
+    assert found is not None
+    return {a.java_name: a for a in found.actions}
+
+
+def _nav(action: ir.ActionSpec) -> ir.Navigation:
+    assert action.navigation is not None
+    return action.navigation
+
+
+def test_overlay_links_keep_their_placement(tmp_path: Path) -> None:
+    builder, ids = build_navigation()
+    analysis = _analysis(builder, tmp_path)
+    home = _actions(analysis, "Home")
+    menu = _nav(home["openMenu"])
+    assert (menu.kind, menu.target) == (ir.NavigationKind.OPEN_DIALOG, "Menu")
+    # manual: from the button itself (a board), closes on a click outside, not dimmed
+    assert menu.overlay == ir.OverlayPlacement(
+        "manual", ids["openMenu"], -60, 40, dimmed=False, close_outside=True
+    )
+    filters = _nav(home["filters"])
+    # relative to the screen: the window
+    assert filters.overlay == ir.OverlayPlacement("center", None, dimmed=True)
+    tip = _nav(home["help"])
+    assert tip.kind is ir.NavigationKind.TOGGLE_DIALOG
+    assert tip.overlay == ir.OverlayPlacement("top-right", ids["panel"])
+    assert _nav(home["details"]) == ir.Navigation(ir.NavigationKind.GO_TO, "Details")
+    assert _nav(home["site"]).url == "https://example.com/"
+    # close-overlay without a destination closes the overlay the link is in
+    assert _nav(_actions(analysis, "Menu")["close"]) == ir.Navigation(
+        ir.NavigationKind.CLOSE_DIALOG, "Menu"
+    )
+    assert _nav(_actions(analysis, "Filters")["apply"]).target == "Filters"
+
+
+def test_transitions_are_reported(tmp_path: Path) -> None:
+    builder, _ = build_navigation()
+    analysis = _analysis(builder, tmp_path)
+    found = [d for d in analysis.diagnostics.items if d.code == "animation-ignored"]
+    assert len(found) == 2
+    assert all(d.severity.name == "INFO" for d in found)
+
+
+def test_manual_position_starts_at_the_frame_around_the_link(tmp_path: Path) -> None:
+    """A link on a non-board shape inside a nested board: offset from that board. A link on
+    a part of a control: the control is the drawn node."""
+    b = DesignBuilder()
+    f = b.file("Nested")
+    page = b.page(f, "P")
+    home = b.add(page, "frame", "screen:Home", w=400, h=300)
+    card = b.add(page, "frame", "card", home, x=100, y=100, w=200, h=150)
+    popup = b.add(page, "frame", "dialog:Popup", x=500, w=100, h=80)
+    manual = {"overlayPosType": "manual", "overlayPosition": {"x": 10, "y": 20}}
+    b.add(page, "rect", "button:more", card, x=120, y=110, w=40, h=20,
+          interactions=[_link("open-overlay", popup, **manual)])  # fmt: skip
+    button = b.add(page, "frame", "button:other", home, x=10, y=10, w=80, h=30, fills=BLUE)
+    b.add(page, "rect", "part", button, x=12, y=12, w=10, h=10,
+          interactions=[_link("open-overlay", popup, **manual)])  # fmt: skip
+    b.add(page, "text", "Diğer", button, x=30, y=14, w=50, h=20, content=text_content("Diğer"))
+    actions = _actions(_analysis(b, tmp_path, ""), "Home")
+    assert _nav(actions["more"]).overlay == ir.OverlayPlacement("manual", card, 10, 20)
+    assert _nav(actions["other"]).overlay == ir.OverlayPlacement("manual", button, 10, 20)
+
+
+@pytest.fixture
+def generated(tmp_path: Path) -> Path:
+    builder, _ = build_navigation()
+    design = builder.write_v1(tmp_path / "nav.penpot")
+    out = tmp_path / "nav"
+    out.mkdir()
+    (out / "p2fx.yaml").write_text(NAVIGATION_YAML, encoding="utf-8")
+    assert main(["generate", str(design), "--out", str(out)]) == ExitCode.OK
+    return out
+
+
+def test_view_models_call_the_navigator(generated: Path) -> None:
+    base = generated / "frontend/src/main/generated/com/example/nav/frontend/home"
+    code = (base / "HomeViewModelBase.java").read_text(encoding="utf-8")
+    _, ids = build_navigation()
+    assert (
+        "navigator.openDialog(Screen.MENU, Overlay.at(Overlay.Position.MANUAL, "
+        f'"{anchor_class(ids["openMenu"])}", -60, 40).closeOnClickOutside());'
+    ) in code
+    assert (
+        "navigator.openDialog(Screen.FILTERS, Overlay.at(Overlay.Position.CENTER, null, 0, 0)"
+        ".dimmed());"
+    ) in code
+    assert "navigator.toggleDialog(Screen.TIP, Overlay.at(Overlay.Position.TOP_RIGHT" in code
+    assert "import com.example.nav.frontend.Overlay;" in code
+    assert "javafx.scene" not in code
+    fxml = (
+        generated / "frontend/src/main/generated-resources/com/example/nav/frontend/home"
+    ) / "HomeView.fxml"
+    text = fxml.read_text(encoding="utf-8")
+    assert f",{anchor_class(ids['panel'])}" in text
+    assert f",{anchor_class(ids['openMenu'])}" in text
+
+
+@pytest.mark.slow
+def test_sales_overlays_sit_where_penpot_puts_them(
+    public_sample: Callable[[str], Path],
+) -> None:
+    """The notifications panel opens at the right edge (1726 - 366.7 = 1359 of 1800)."""
+    page = "Dashboard light mode"
+    yaml = f"""\
+overrides:
+  "{page}/Sales Dashboard light mode": {{ role: screen, id: SalesLight }}
+  "{page}/id:ad03169f-c56c-8064-8004-8e0365a6d99e": {{ role: dialog, id: Notifications }}
+  "{page}/id:d5357673-c18f-80c3-8004-754b4e202c6f": {{ role: dialog, id: ExpandedMenu }}
+  "{page}/id:4d2e83b3-f32c-80ca-8004-8625fdf20891": {{ role: button, id: notifications }}
+  "{page}/id:d5357673-c18f-80c3-8004-755f30e6a8ad": {{ role: button, id: menu }}
+  "{page}/id:d5357673-c18f-80c3-8004-756b6cea8a6a": {{ role: button, id: closeMenu }}
+"""
+    sample = public_sample("sales-dashboard-example-template.penpot")
+    analysis = analyze(read_package(sample), parse_config(yaml))
+    actions = _actions(analysis, "SalesLight")
+    notifications = _nav(actions["notifications"]).overlay
+    assert notifications is not None
+    assert notifications.position == "manual"
+    assert (round(notifications.x, 2), round(notifications.y, 2)) == (-366.66, -21.95)
+    assert notifications.dimmed
+    assert notifications.close_outside
+    menu = _nav(actions["menu"]).overlay
+    assert menu is not None
+    assert (round(menu.x), round(menu.y)) == (0, -1)
+    # the logo in the expanded menu closes it (close-overlay without destination)
+    close = _nav(_actions(analysis, "ExpandedMenu")["closeMenu"])
+    assert close == ir.Navigation(ir.NavigationKind.CLOSE_DIALOG, "ExpandedMenu")
+
+
+# -- running the generated application ---------------------------------------------------
+
+
+@pytest.mark.java
+@pytest.mark.slow
+def test_prototype_links_work_in_the_application(
+    tmp_path: Path,
+    jdk: Path,  # noqa: F811
+) -> None:
+    builder, ids = build_navigation()
+    design = builder.write_v1(tmp_path / "nav.penpot")
+    classpath = _generate_and_build(
+        jdk, design, tmp_path / "nav", NAVIGATION_YAML, extra=("NavigationCheck.java",)
+    )
+    out = _run(jdk, classpath, "NavigationCheck", anchor_class(ids["panel"]))
+    lines = [line for line in out.splitlines() if line.split(" ")[0].isupper()]
+    panel = f".{anchor_class(ids['panel'])}"
+    assert lines == [
+        "SCREEN HOME DIALOGS ",
+        # manual: 60 left of and 40 below the button's corner; Tab stays in the menu
+        "SCREEN HOME DIALOGS MENU",
+        "BOX MENU 300.0 56.0 160.0 120.0",
+        "ANCHOR #openMenu 360.0 16.0 100.0 32.0",
+        "FOCUS close goDetails close goDetails close",
+        "SCREEN HOME DIALOGS ",  # closed by a click outside
+        # the button keeps to the right edge of a wider window, the menu follows it
+        "BOX MENU 620.0 56.0 160.0 120.0",
+        "ANCHOR #openMenu 680.0 16.0 100.0 32.0",
+        # centred in the window, Penpot's dimming, a click outside does not close
+        "BOX FILTERS 140.0 110.0 200.0 140.0",
+        "DIM FILTERS 0,0,0,0.20",
+        "SCREEN HOME DIALOGS FILTERS",
+        "SCREEN HOME DIALOGS ",
+        # top right corner of the panel; not modal, so the same button toggles it closed
+        "BOX TIP 200.0 120.0 120.0 60.0",
+        f"ANCHOR {panel} 20.0 120.0 300.0 200.0",
+        "BACKDROPS 0",
+        "SCREEN HOME DIALOGS ",
+        "SCREEN DETAILS DIALOGS ",
+        "SCREEN HOME DIALOGS ",
+        "URL https://example.com/",
+        "SCREEN HOME DIALOGS ",  # close-overlay without destination
+        "SCREEN DETAILS DIALOGS ",  # navigating closes the overlays
+    ]

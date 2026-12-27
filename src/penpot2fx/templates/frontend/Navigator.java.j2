@@ -9,10 +9,26 @@ public interface Navigator {
     /** Returns to the previous screen, if there is one. */
     void back();
 
+    /** Opens {@code screen} as a modal dialog over the current screen ({@link Overlay#DIALOG}). */
     void openDialog(Screen screen);
+
+    /** Opens {@code screen} over the current screen, placed as {@code overlay} says. */
+    default void openDialog(Screen screen, Overlay overlay) {
+        openDialog(screen);
+    }
+
+    /** Closes {@code screen} if it is open as a dialog, opens it otherwise. */
+    default void toggleDialog(Screen screen, Overlay overlay) {
+        openDialog(screen, overlay);
+    }
 
     /** Closes the top-most dialog, if one is open. */
     void closeDialog();
+
+    /** Closes {@code screen} if it is open as a dialog; otherwise the top-most dialog. */
+    default void closeDialog(Screen screen) {
+        closeDialog();
+    }
 
     void openUrl(String url);
 }

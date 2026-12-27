@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
+from typing import Final
 
 from penpot2fx.javatypes import JavaType
 from penpot2fx.naming import Role
@@ -292,8 +293,33 @@ class NavigationKind(StrEnum):
     GO_TO = "goTo"
     BACK = "back"
     OPEN_DIALOG = "openDialog"
+    TOGGLE_DIALOG = "toggleDialog"
     CLOSE_DIALOG = "closeDialog"
     OPEN_URL = "openUrl"
+
+
+OVERLAY_POSITIONS: Final = (
+    "center",
+    "top-left",
+    "top-center",
+    "top-right",
+    "bottom-left",
+    "bottom-center",
+    "bottom-right",
+    "manual",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class OverlayPlacement:
+    """Where an overlay opens (Penpot's overlay settings of the link, SPEC 5.4)."""
+
+    position: str  # one of OVERLAY_POSITIONS
+    anchor: str | None = None  # node the position is relative to; None: the window
+    x: float = 0.0  # manual: offset from the anchor's top left corner
+    y: float = 0.0
+    dimmed: bool = False  # Penpot "background overlay"
+    close_outside: bool = False  # Penpot "close when clicking outside"
 
 
 @dataclass(frozen=True, slots=True)
@@ -301,6 +327,7 @@ class Navigation:
     kind: NavigationKind
     target: str | None = None  # screen name
     url: str | None = None
+    overlay: OverlayPlacement | None = None  # OPEN_DIALOG / TOGGLE_DIALOG
 
 
 @dataclass(frozen=True, slots=True)

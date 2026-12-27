@@ -234,6 +234,7 @@ class _Generator:
         for name in (
             "Screen",
             "Navigator",
+            "Overlay",
             "ScreenViewModel",
             "Scheduler",
             "SystemScheduler",
@@ -327,6 +328,8 @@ class _Generator:
             for a in s.actions
         ):
             names.add(f"{p.frontend}.Screen")
+        if any("Overlay." in (a.navigation or "") for a in s.actions):
+            names.add(f"{p.frontend}.Overlay")
         if s.stream_properties:
             names.add(f"{p.frontend}.Coalescer")
         if s.listener:

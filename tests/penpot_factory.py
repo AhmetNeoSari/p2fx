@@ -1572,3 +1572,108 @@ CONTROLS_YAML = """\
 project:
   package: com.example.controls
 """
+
+
+def _link(action: str, destination: str | None = None, **extra: Any) -> dict[str, Any]:
+    link: dict[str, Any] = {"eventType": "click", "actionType": action, "preserveScroll": False}
+    if destination is not None:
+        link["destination"] = destination
+    return {**link, **extra}
+
+
+NAVIGATION_SIZE = (480.0, 360.0)
+
+
+def build_navigation(builder: DesignBuilder | None = None) -> tuple[DesignBuilder, dict[str, str]]:
+    """Stage 8: every prototype link kind between two screens and three dialogs.
+
+    Home (480x360, no layout: children keep their constraints) has
+    - openMenu at the top right (constraint right): opens Menu at a manual offset below
+      itself, closes on a click outside;
+    - filters: opens Filters in the middle of the window over a dimmed background;
+    - help: toggles Tip at the top right corner of the panel (positionRelativeTo);
+    - details: navigates to Details; site: opens a URL.
+    Details has back (prev-screen). Menu has close (close-overlay without destination) and
+    goDetails (navigate from inside an overlay). Filters has a checkbox and apply
+    (close-overlay naming Filters).
+    """
+    b = builder or DesignBuilder()
+    f = b.file("Navigation")
+    page = b.page(f, "Screens")
+    ids: dict[str, str] = {}
+    width, height = NAVIGATION_SIZE
+    ids["Menu"] = b.new_id()
+    ids["Filters"] = b.new_id()
+    ids["Tip"] = b.new_id()
+    ids["Details"] = b.new_id()
+    home = ids["Home"] = b.add(page, "frame", "screen:Home", w=width, h=height, fills=WHITE)
+    fade = {"animation": {"animationType": "dissolve", "duration": 200, "easing": "linear"}}
+
+    def button(parent: str, name: str, label: str, x: float, y: float, **extra: Any) -> str:
+        shape = b.add(page, "frame", name, parent, x=x, y=y, w=100, h=32, fills=BLUE, **extra)
+        b.add(page, "text", label, shape, x=x + 8, y=y + 6, w=84, h=20,
+              content=text_content(label, color="#FFFFFF"))  # fmt: skip
+        return shape
+
+    ids["openMenu"] = button(
+        home, "button:openMenu", "Menü", 360, 16, constraintsH="right",
+        interactions=[_link("open-overlay", ids["Menu"], overlayPosType="manual",
+                            overlayPosition={"x": -60, "y": 40}, closeClickOutside=True,
+                            backgroundOverlay=False, positionRelativeTo=None, **fade)],
+    )  # fmt: skip
+    ids["filters"] = button(
+        home, "button:filters", "Filtre", 20, 16,
+        interactions=[_link("open-overlay", ids["Filters"], overlayPosType="center",
+                            positionRelativeTo=home, backgroundOverlay=True,
+                            closeClickOutside=False)],
+    )  # fmt: skip
+    panel = ids["panel"] = b.add(page, "frame", "panel", home, x=20, y=120, w=300, h=200,
+                                 fills=[{"fillColor": "#E2E8F0", "fillOpacity": 1}])  # fmt: skip
+    ids["help"] = button(
+        panel, "button:help", "Yardım", 40, 140,
+        interactions=[_link("toggle-overlay", ids["Tip"], overlayPosType="top-right",
+                            positionRelativeTo=panel)],
+    )  # fmt: skip
+    ids["details"] = button(
+        home, "button:details", "Ayrıntı", 20, 64,
+        interactions=[_link("navigate", ids["Details"], **fade)],
+    )  # fmt: skip
+    ids["site"] = button(
+        home, "link:site", "Site", 140, 64,
+        interactions=[_link("open-url", url="https://example.com/")],
+    )  # fmt: skip
+    b.add(page, "text", "label:errorMessage", home, x=20, y=330, w=300, h=20,
+          content=text_content(" "))  # fmt: skip
+
+    details = b.add(page, "frame", "screen:Details", id=ids["Details"], x=600, w=width,
+                    h=height, fills=WHITE)  # fmt: skip
+    ids["back"] = button(details, "button:back", "Geri", 620, 16,
+                         interactions=[_link("prev-screen")])  # fmt: skip
+
+    menu = b.add(page, "frame", "dialog:Menu", id=ids["Menu"], x=0, y=500, w=160, h=120,
+                 fills=[{"fillColor": "#F8FAFC", "fillOpacity": 1}])  # fmt: skip
+    ids["close"] = button(menu, "button:close", "Kapat", 30, 516,
+                          interactions=[_link("close-overlay", "")])  # fmt: skip
+    ids["goDetails"] = button(menu, "button:goDetails", "Ayrıntı", 30, 564,
+                              interactions=[_link("navigate", ids["Details"])])  # fmt: skip
+
+    filters = b.add(page, "frame", "dialog:Filters", id=ids["Filters"], x=200, y=500, w=200,
+                    h=140, fills=[{"fillColor": "#FFFFFF", "fillOpacity": 1}])  # fmt: skip
+    ids["onlyActive"] = b.add(page, "frame", "checkbox:onlyActive", filters, x=216, y=516,
+                              w=160, h=24)  # fmt: skip
+    b.add(page, "text", "Etkin", ids["onlyActive"], x=240, y=518, w=100, h=20,
+          content=text_content("Etkin"))  # fmt: skip
+    ids["apply"] = button(filters, "button:apply", "Uygula", 216, 580,
+                          interactions=[_link("close-overlay", ids["Filters"])])  # fmt: skip
+
+    tip = b.add(page, "frame", "dialog:Tip", id=ids["Tip"], x=500, y=500, w=120, h=60,
+                fills=[{"fillColor": "#FEF3C7", "fillOpacity": 1}])  # fmt: skip
+    b.add(page, "text", "label:tipText", tip, x=510, y=510, w=100, h=20,
+          content=text_content("İpucu"))  # fmt: skip
+    return b, ids
+
+
+NAVIGATION_YAML = """\
+project:
+  package: com.example.nav
+"""
