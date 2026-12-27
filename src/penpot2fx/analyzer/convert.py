@@ -15,6 +15,7 @@ from penpot2fx.model import Page, PenpotFile, Shape
 
 FLEX_DIRECTIONS: Final = frozenset({"row", "row-reverse", "column", "column-reverse"})
 ALIGN_ITEMS: Final = frozenset({"start", "end", "center", "stretch"})
+CELL_ALIGN: Final = ALIGN_ITEMS | {"auto"}
 JUSTIFY: Final = frozenset(
     {"start", "end", "center", "space-between", "space-around", "space-evenly", "stretch"}
 )
@@ -336,6 +337,12 @@ def layout(shape: Shape, report: Report) -> ir.FlexLayout | ir.GridLayout | None
                     column=int(num(cell.get("column"), 1)),
                     row_span=int(num(cell.get("rowSpan"), 1)),
                     column_span=int(num(cell.get("columnSpan"), 1)),
+                    align_self=choice(
+                        cell.get("alignSelf"), CELL_ALIGN, "auto", "alignSelf", report
+                    ),
+                    justify_self=choice(
+                        cell.get("justifySelf"), CELL_ALIGN, "auto", "justifySelf", report
+                    ),
                 )
             )
         cells.sort(key=lambda c: (c.row, c.column, c.node_ids))
@@ -346,6 +353,16 @@ def layout(shape: Shape, report: Report) -> ir.FlexLayout | ir.GridLayout | None
             row_gap=num(gap.get("rowGap")),
             column_gap=num(gap.get("columnGap")),
             padding=pad,
+            align_items=choice(
+                shape.get("layoutAlignItems"), ALIGN_ITEMS, "start", "layoutAlignItems", report
+            ),
+            justify_items=choice(
+                shape.get("layoutJustifyItems"),
+                ALIGN_ITEMS,
+                "start",
+                "layoutJustifyItems",
+                report,
+            ),
         )
     report("value-unknown", f"tanınmayan yerleşim türü {kind!r}; yerleşimsiz sayıldı")
     return None

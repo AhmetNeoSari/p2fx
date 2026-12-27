@@ -153,6 +153,8 @@ class GridCell:
     column: int
     row_span: int = 1
     column_span: int = 1
+    align_self: str = "auto"  # auto | start | center | end | stretch (vertical)
+    justify_self: str = "auto"  # same values (horizontal)
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,6 +165,8 @@ class GridLayout:
     row_gap: float
     column_gap: float
     padding: Padding
+    align_items: str = "start"  # vertical alignment in a cell
+    justify_items: str = "start"  # horizontal alignment in a cell
 
 
 @dataclass(frozen=True, slots=True)
