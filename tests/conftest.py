@@ -10,11 +10,13 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PUBLIC_SAMPLES = REPO_ROOT / "samples" / "public"
 
-# SHA-256 prefixes from SPEC 10.1.
+# SHA-256 prefixes from SPEC 10.1; Yeni_Dosya (a maritime HMI, Penpot 2.20) came later from
+# the user, made with Penpot's MCP server (vault: Bulgular/Penpot dosya formatı).
 SAMPLE_SHA_PREFIXES: dict[str, str] = {
     "sales-dashboard-example-template.penpot": "437f3564",
     "Prototype examples v1.2.penpot": "0388c201",
     "Variant examples v1.penpot": "2844c5c9",
+    "Yeni_Dosya.penpot": "a46566a8",
 }
 
 

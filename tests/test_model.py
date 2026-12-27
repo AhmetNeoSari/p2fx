@@ -113,6 +113,7 @@ def test_inspect_user_errors(tmp_path: Path, capsys: pytest.CaptureFixture[str])
         ("sales-dashboard-example-template.penpot", 3211, 5),
         ("Prototype examples v1.2.penpot", 657, 7),
         ("Variant examples v1.penpot", 1484, 8),
+        ("Yeni_Dosya.penpot", 4098, 2),
     ],
 )
 def test_public_samples_read_cleanly(

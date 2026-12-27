@@ -10,26 +10,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
 
-from penpot2fx import __version__, lint, writer
+from penpot2fx import __version__, lint, verify, writer
 from penpot2fx.analyzer import analyze, render_screen_summary
 from penpot2fx.config import ConfigError, ConfigFile, load_config
 from penpot2fx.diagnostics import Diagnostic, Diagnostics, Severity
-from penpot2fx.errors import ExitCode, NotImplementedYetError, P2fxError
+from penpot2fx.errors import ExitCode, P2fxError
 from penpot2fx.generators import GenerationError, OutputFile, Owner, build_project
 from penpot2fx.inspect import render_inspect
 from penpot2fx.reader import read_package
 from penpot2fx.regen import Regeneration, aliases_from_lock, compare, pins_from_lock
 from penpot2fx.rules import render_rules
 from penpot2fx.sample_config import render_sample_config
+from penpot2fx.verify import verify_info
 
 Handler = Callable[[argparse.Namespace], int]
-
-
-def _stub(command: str, stage: int) -> Handler:
-    def handler(_args: argparse.Namespace) -> int:
-        raise NotImplementedYetError(command, stage)
-
-    return handler
 
 
 def _add_design_arg(p: argparse.ArgumentParser) -> None:
@@ -150,10 +144,49 @@ def _prepare(args: argparse.Namespace) -> _Prepared | int:
         "user_files": sorted(generated.user_files),
         "vanished": regeneration.vanished,
         "aliases": [f"{key}={old}" for key, old in analysis.aliases.items()],
+        "verify": verify_info(generated.java),
     }
     result = writer.plan(out, files, generated.ids, force=args.force, extra=extra)
     screens = [s.name for s in analysis.design.screens]
     return _Prepared(out, result, findings, regeneration, screens)
+
+
+def _verify(args: argparse.Namespace) -> int:
+    out: Path = args.out
+    if not 0 <= args.tolerance <= 255:
+        raise P2fxError("--tolerance 0 ile 255 arasında olmalı")
+    if not 0 <= args.threshold <= 100:
+        raise P2fxError("--threshold 0 ile 100 arasında bir yüzde olmalı")
+    design = read_package(args.design) if args.design else None
+    result = verify.run(
+        verify.Options(
+            out,
+            design=design,
+            threshold=args.threshold,
+            tolerance=args.tolerance,
+            mvn=args.mvn,
+            skip_build=args.skip_build,
+        )
+    )
+    if result.build_ok is not None:
+        state = "başarılı" if result.build_ok else "BAŞARISIZ"
+        print(f"Derleme: {state}. Testler: {result.tests} test, {len(result.failures)} başarısız.")
+        for failure in result.failures:
+            print(f"  başarısız: {failure}")
+    if result.visual_skipped:
+        print(f"Görsel karşılaştırma atlandı: {result.visual_skipped}.")
+    for s in result.screens if not result.visual_skipped else []:
+        if s.error:
+            print(f"  {s.name}: hata: {s.error}")
+        elif s.pixels:
+            mark = "EŞİĞİN ÜSTÜNDE" if s.percent > result.threshold else "geçti"
+            print(f"  {s.name}: fark %{s.percent:.2f} ({mark})")
+        else:
+            print(f"  {s.name}: çizildi, referans yok")
+    if result.css_warnings:
+        print(f"JavaFX CSS uyarısı: {len(result.css_warnings)}")
+    print(f"Rapor: {out / verify.VERIFY_DIR / 'verify-report.md'}")
+    return result.exit_code(args.strict)
 
 
 def _exit(prepared: _Prepared, strict: bool) -> int:
@@ -199,7 +232,10 @@ def _diff(args: argparse.Namespace) -> int:
     else:
         print(f"{out}: {len(changes)} dosya değişecek (yazılmadı):")
         for path, mark, owner in sorted(changes):
-            note = " (kullanıcı dosyası, yalnızca yoksa yazılır)" if owner is Owner.USER else ""
+            note = {
+                Owner.USER: " (kullanıcı dosyası, yalnızca yoksa yazılır)",
+                Owner.EXAMPLE: " (örnek, bir kez yazılır)",
+            }.get(owner, "")
             print(f"  {mark} {path}{note}")
     if result.modified:
         print("Elle değiştirilmiş üretilmiş dosyalar (generate duracak; --force ezer):")
@@ -302,8 +338,36 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(handler=_diff)
 
     p = sub.add_parser("verify", help="Derle, testleri ve görsel karşılaştırmayı çalıştır")
+    p.add_argument(
+        "design",
+        type=Path,
+        nargs="?",
+        metavar="TASARIM.penpot",
+        help="İsteğe bağlı: reference/ içinde resmi olmayan ekranlara Penpot'un board resmi",
+    )
     _add_out_arg(p, required=True)
-    p.set_defaults(handler=_stub("verify", 10))
+    p.add_argument(
+        "--threshold",
+        type=float,
+        default=verify.DEFAULT_THRESHOLD,
+        metavar="YÜZDE",
+        help=f"Ekran başına izin verilen fark yüzdesi (varsayılan {verify.DEFAULT_THRESHOLD:g})",
+    )
+    p.add_argument(
+        "--tolerance",
+        type=int,
+        default=verify.DEFAULT_TOLERANCE,
+        metavar="0-255",
+        help=f"Pikselin farklı sayıldığı renk farkı (varsayılan {verify.DEFAULT_TOLERANCE})",
+    )
+    p.add_argument("--mvn", metavar="YOL", help="Maven komutu (varsayılan: PATH'teki mvn)")
+    p.add_argument(
+        "--skip-build",
+        action="store_true",
+        help="Derlemeyi ve testleri atla, yalnızca ekranları karşılaştır",
+    )
+    p.add_argument("--strict", action="store_true", help="Uyarı varsa 2 ile çık")
+    p.set_defaults(handler=_verify)
 
     p = sub.add_parser("rules", help="Penpot'taki yapay zekâ için tasarım kuralları metni")
     p.set_defaults(handler=_rules)

@@ -1,0 +1,91 @@
+// {{ note }}
+package {{ s.frontend_package }};
+
+{% for imp in statics %}
+import static {{ imp }};
+{% endfor %}
+
+{% for imp in imports %}
+import {{ imp }};
+{% endfor %}
+
+/**
+ * Tests {@link {{ s.view_model }}} without starting JavaFX: the backend is a stub written
+ * here and the UI executor runs every task at once ({@code Runnable::run}).
+ */
+class {{ s.view_model }}Test {
+    private final RecordingNavigator navigator = new RecordingNavigator();
+
+    @Test
+    void opensWithoutABackend() {
+        {{ s.view_model }} viewModel = new {{ s.view_model }}(new {{ s.api }}() { }, navigator, Runnable::run);
+        viewModel.activate();
+{% if s.load %}
+        // the stub has no load(): the screen shows why instead of failing
+        assertFalse(viewModel.loadErrorProperty().get().isEmpty());
+{% endif %}
+        viewModel.deactivate();
+    }
+{% if backend %}
+
+    @Test
+    void {{ backend.method }}CallsTheBackend() {
+        List<String> calls = new ArrayList<>();
+        {{ s.api }} api = new {{ s.api }}() {
+            @Override
+            public CompletionStage<{{ backend.response.name if backend.response else "Void" }}> {{ backend.method }}({{ backend.request.name }} request) {
+                calls.add("{{ backend.method }}");
+                return CompletableFuture.completedFuture({{ answer }});
+            }
+        };
+        {{ s.view_model }} viewModel = new {{ s.view_model }}(api, navigator, Runnable::run);
+        viewModel.activate();
+{% for line in inputs %}
+        {{ line }}
+{% endfor %}
+        viewModel.{{ backend.method }}({{ backend_args }});
+        assertEquals(Collections.singletonList("{{ backend.method }}"), calls);
+        assertFalse(viewModel.{{ backend.running }}Property().get());
+    }
+{% endif %}
+{% if navigation %}
+
+    @Test
+    void {{ navigation.method }}Navigates() {
+        {{ s.view_model }} viewModel = new {{ s.view_model }}(new {{ s.api }}() { }, navigator, Runnable::run);
+        viewModel.activate();
+        viewModel.{{ navigation.method }}({{ navigation_args }});
+        assertFalse(navigator.calls.isEmpty(), "{{ navigation.method }}() asks the navigator for a screen");
+    }
+{% endif %}
+
+    /** Remembers what the ViewModel asked the navigator for. */
+    private static final class RecordingNavigator implements Navigator {
+        private final List<String> calls = new ArrayList<>();
+
+        @Override
+        public void goTo(Screen screen) {
+            calls.add("goTo " + screen);
+        }
+
+        @Override
+        public void back() {
+            calls.add("back");
+        }
+
+        @Override
+        public void openDialog(Screen screen) {
+            calls.add("openDialog " + screen);
+        }
+
+        @Override
+        public void closeDialog() {
+            calls.add("closeDialog");
+        }
+
+        @Override
+        public void openUrl(String url) {
+            calls.add("openUrl " + url);
+        }
+    }
+}

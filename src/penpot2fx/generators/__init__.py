@@ -52,5 +52,5 @@ def build_project(design: ir.Design, diagnostics: Diagnostics) -> GeneratedProje
     names: set[str] = set()
     for screen in java.screens:
         names |= exported_names(screen)
-    user_files = {f.path for f in files if f.owner is Owner.USER}
+    user_files = {f.path for f in files if f.owner in (Owner.USER, Owner.EXAMPLE)}
     return GeneratedProject(files, notes, java, _ids(design), names, user_files)

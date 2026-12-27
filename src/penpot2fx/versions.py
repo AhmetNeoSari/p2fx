@@ -25,6 +25,9 @@ PROJECT_VERSION: Final = "1.0.0-SNAPSHOT"
 MAVEN_MIN: Final = "3.5.4"
 """Oldest Maven the generated project is tested with (unknown at work; ADR-002)."""
 
+JUNIT: Final = "5.10.2"
+"""JUnit Jupiter of the generated example tests (test scope; Java 8+, surefire 3.2.5)."""
+
 MAVEN_PLUGINS: Final[dict[str, tuple[str, str]]] = {
     # artifactId -> (groupId, version). Every version requires Maven <= 3.2.5 (checked in
     # the plugin poms, Stage 3); newer lines (compiler 3.13, jar 3.4, install 3.1.2,

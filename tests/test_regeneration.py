@@ -23,6 +23,7 @@ PKG = "com/example/login"
 VM = f"frontend/src/main/java/{PKG}/frontend/login/LoginViewModel.java"
 API = f"contract/src/main/generated/{PKG}/contract/login/LoginApi.java"
 VM_BASE = f"frontend/src/main/generated/{PKG}/frontend/login/LoginViewModelBase.java"
+VM_TEST = f"frontend/src/test/java/{PKG}/frontend/login/LoginViewModelTest.java"
 DASHBOARD_VM = f"frontend/src/main/java/{PKG}/frontend/dashboard/DashboardViewModel.java"
 DASHBOARD_BASE = f"frontend/src/main/generated/{PKG}/frontend/dashboard/DashboardViewModelBase.java"
 YAML_NO_NAV = LOGIN_YAML.replace("        onSuccess: Dashboard\n", "")
@@ -156,6 +157,7 @@ def test_accepted_rename_applies_new_names_and_reports_user_code(
     assert (project / VM).read_text() == CAN_LOGIN  # never rewritten
     report = (project / "p2fx-report.md").read_text()
     assert f"`{VM}:14`: `canLogin` → `canSignIn`" in report
+    assert f"`{VM_TEST}:" in report  # the example test is hand-written code too
     lock = _lock(project)
     assert "canLogin" in lock["vanished"]  # reported again until fixed
     assert any(item.endswith("=login") for item in lock["aliases"])
@@ -169,7 +171,9 @@ def test_accepted_rename_applies_new_names_and_reports_user_code(
     # the user fixes both: the warning, the alias and the vanished name disappear
     (project / "p2fx.yaml").write_text(LOGIN_YAML.replace("login:", "signIn:"), encoding="utf-8")
     (project / VM).write_text(CAN_LOGIN.replace("canLogin()", "canSignIn()"), encoding="utf-8")
+    (project / VM_TEST).unlink()  # the user drops the example test (written once, never again)
     assert _generate(design, project, "--strict") == ExitCode.OK
+    assert not (project / VM_TEST).exists()
     lock = _lock(project)
     assert lock["aliases"] == []
     assert lock["vanished"] == []

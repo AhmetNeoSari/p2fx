@@ -15,7 +15,13 @@ from penpot2fx import ir
 from penpot2fx.analyzer.convert import fmt
 from penpot2fx.diagnostics import Diagnostics
 from penpot2fx.generators import fxml, javamodel
-from penpot2fx.generators.files import GENERATED_NOTE, USER_NOTE, OutputFile, Owner
+from penpot2fx.generators.files import (
+    EXAMPLE_NOTE,
+    GENERATED_NOTE,
+    USER_NOTE,
+    OutputFile,
+    Owner,
+)
 from penpot2fx.generators.javamodel import (
     JAction,
     JControl,
@@ -27,7 +33,7 @@ from penpot2fx.generators.javamodel import (
     java_string,
 )
 from penpot2fx.naming import Role
-from penpot2fx.versions import JAVA_RELEASE, MAVEN_PLUGINS, PROJECT_VERSION
+from penpot2fx.versions import JAVA_RELEASE, JUNIT, MAVEN_PLUGINS, PROJECT_VERSION
 
 TEMPLATES: Final = Path(__file__).resolve().parent.parent / "templates"
 FOCUS_COLOR: Final = "#2563eb"
@@ -177,7 +183,8 @@ class _Generator:
         self.types = {t.name: t for t in project.types}
 
     def render(self, template: str, owner: Owner, **context: Any) -> str:
-        note = GENERATED_NOTE if owner is Owner.GENERATED else USER_NOTE
+        notes = {Owner.GENERATED: GENERATED_NOTE, Owner.EXAMPLE: EXAMPLE_NOTE}
+        note = notes.get(owner, USER_NOTE)
         return self.env.get_template(template).render(note=note, p=self.p, **context)
 
     def add(self, path: str, template: str, owner: Owner = Owner.GENERATED, **context: Any) -> None:
@@ -200,6 +207,7 @@ class _Generator:
             project=project,
             version=PROJECT_VERSION,
             java_release=JAVA_RELEASE,
+            junit_version=JUNIT,
             plugins=sorted(MAVEN_PLUGINS.items()),
         )
         g, a = project.group_id, project.artifact_id
@@ -379,6 +387,7 @@ class _Generator:
             s=s,
             hooks=" and ".join(hooks),
         )
+        self.view_model_test(s)
         bindings, handlers, imports = self.view_code(s)
         controls = [c for c in s.controls if c.control_class]
         columns = self.table_columns(s, imports)
@@ -770,6 +779,75 @@ class _Generator:
         )
         for s in p.screens:
             self.mock_api(s)
+
+    def view_model_test(self, s: JScreen) -> None:
+        """An example test of the screen's ViewModel, written once (SPEC 10.1)."""
+        p = self.p
+        imports = {
+            "java.util.ArrayList",
+            "java.util.List",
+            "org.junit.jupiter.api.Test",
+            f"{s.contract_package}.{s.api}",
+            f"{p.frontend}.Navigator",
+            f"{p.frontend}.Screen",
+        }
+        statics = {"org.junit.jupiter.api.Assertions.assertFalse"}
+        backend = next((a for a in s.actions if a.calls_backend and a.request), None)
+        navigation = next((a for a in s.actions if a.navigation and not a.calls_backend), None)
+        answer = backend_args = navigation_args = ""
+        inputs: list[str] = []
+        if backend is not None and backend.request is not None:
+            statics.add("org.junit.jupiter.api.Assertions.assertEquals")
+            imports.update(
+                {
+                    "java.util.Collections",
+                    "java.util.concurrent.CompletableFuture",
+                    "java.util.concurrent.CompletionStage",
+                    f"{s.contract_package}.{backend.request.name}",
+                }
+            )
+            if backend.response is not None:
+                imports.add(f"{s.contract_package}.{backend.response.name}")
+                fields = backend.response.fields
+                args = ", ".join(self.test_value(s, f.type, f.name, imports) for f in fields)
+                answer = f"new {backend.response.name}({args})"
+            else:
+                answer = "null"
+            backend_args = ", ".join(
+                self.test_value(s, a.type, a.name, imports) for a in backend.params
+            )
+            for arg in backend.args:  # fill the inputs the request reads, for canX() hooks
+                found = re.fullmatch(r"(\w+)\.get\(\)", arg.expression)
+                prop = s.property(found.group(1)) if found else None
+                if prop is not None and not prop.readonly and not prop.collection:
+                    value = self.test_value(s, prop.value_type, prop.name, imports)
+                    inputs.append(f"viewModel.{prop.accessor}().set({value});")
+        if navigation is not None:
+            navigation_args = ", ".join(
+                self.test_value(s, a.type, a.name, imports) for a in navigation.params
+            )
+        folder = s.frontend_package.replace(".", "/")
+        self.add(
+            f"frontend/src/test/java/{folder}/{s.view_model}Test.java",
+            "frontend/ViewModelTest.java.j2",
+            Owner.EXAMPLE,
+            s=s,
+            imports=_imports(imports, s.frontend_package),
+            statics=sorted(statics),
+            backend=backend,
+            answer=answer,
+            backend_args=backend_args,
+            inputs=inputs,
+            navigation=navigation,
+            navigation_args=navigation_args,
+        )
+
+    def test_value(self, s: JScreen, jtype: JType, name: str, imports: set[str]) -> str:
+        """A sample argument; an enum takes its first constant."""
+        if jtype.enum:
+            imports.add(f"{s.contract_package}.{jtype.enum}")
+            return f"{jtype.enum}.values()[0]"
+        return self.sample(jtype, name, imports)
 
     def mock_api(self, s: JScreen) -> None:
         p = self.p

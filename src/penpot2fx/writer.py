@@ -85,9 +85,9 @@ def plan(
     ids: dict[str, str],
     *,
     force: bool = False,
-    extra: dict[str, list[str]] | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> WritePlan:
-    """`extra` adds sorted lists to the lock (names, user_files, vanished: see regen)."""
+    """`extra` adds keys to the lock (names, user_files, vanished: see regen; verify)."""
     result = WritePlan(out)
     if out.exists() and not out.is_dir():
         raise WriteError(f"çıktı yolu bir klasör değil: {out}")
@@ -102,13 +102,16 @@ def plan(
             "(kullanıcı dosyalarına yine dokunulmaz)."
         )
     old_files: dict[str, str] = dict(lock["files"]) if lock else {}
+    offered = set(lock.get("user_files", [])) if lock else set()
     new_hashes: dict[str, str] = {}
     for item in files:
         target = _target(out, item.path)
         digest = sha256(item.data)
-        if item.owner is Owner.USER:
+        if item.owner in (Owner.USER, Owner.EXAMPLE):
             if target.exists():
                 result.user_kept.append(item.path)
+            elif item.owner is Owner.EXAMPLE and item.path in offered:
+                result.user_kept.append(item.path)  # the user deleted the example: keep it so
             else:
                 result.write.append(item)
             continue
@@ -137,7 +140,10 @@ def plan(
         "generator": f"penpot2fx {__version__}",
         "files": dict(sorted(new_hashes.items())),
         "ids": dict(sorted(ids.items())),
-        **{key: sorted(value) for key, value in sorted((extra or {}).items())},
+        **{
+            key: sorted(value) if isinstance(value, list | set) else value
+            for key, value in sorted((extra or {}).items())
+        },
     }
     return result
 

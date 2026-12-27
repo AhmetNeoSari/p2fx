@@ -57,19 +57,11 @@ def test_usage_errors_exit_with_user_error(
     assert "p2fx" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize(
-    ("argv", "stage"),
-    [
-        (["verify", "--out", "out"], 10),
-    ],
-)
-def test_stub_commands_report_their_stage(
-    argv: list[str], stage: int, capsys: pytest.CaptureFixture[str]
+def test_verify_needs_a_generated_project(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert main(argv) == ExitCode.INTERNAL_ERROR
-    err = capsys.readouterr().err
-    assert "henüz uygulanmadı" in err
-    assert f"Stage {stage}" in err
+    assert main(["verify", "--out", str(tmp_path)]) == ExitCode.USER_ERROR
+    assert "p2fx ile üretilmiş bir proje değil" in capsys.readouterr().err
 
 
 def test_module_entry_point_runs() -> None:

@@ -226,6 +226,9 @@ def test_accepted_rename_breaks_only_the_reported_line(
     assert result.returncode != 0
     assert f"LoginViewModel.java:[{line - 1},5] method does not override" in result.stdout
     vm.write_text(CAN_LOGIN.replace("canLogin()", "canSignIn()"), encoding="utf-8")
+    example = next(project.rglob("LoginViewModelTest.java"))
+    assert f"{example.relative_to(project).as_posix()}:" in printed  # reported as well
+    example.unlink()  # the user drops the example test instead of renaming in it
     result = _mvn(jdk, project, "package")
     assert result.returncode == 0, result.stdout + result.stderr
 

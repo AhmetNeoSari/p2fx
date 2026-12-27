@@ -26,6 +26,7 @@
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
         <maven.compiler.release>{{ java_release }}</maven.compiler.release>
         <javafx.version>{{ project.javafx_version }}</javafx.version>
+        <junit.version>{{ junit_version }}</junit.version>
     </properties>
 
     <dependencyManagement>
@@ -46,6 +47,16 @@
 {% endfor %}
         </dependencies>
     </dependencyManagement>
+
+    <!-- Every module may have tests (src/test/java); JUnit is never packaged. -->
+    <dependencies>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>${junit.version}</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
 
     <build>
         <pluginManagement>

@@ -27,7 +27,7 @@ version = { attr = "penpot2fx.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-penpot2fx = ["templates/**/*.j2"]
+penpot2fx = ["templates/**/*.j2", "java/*.java"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

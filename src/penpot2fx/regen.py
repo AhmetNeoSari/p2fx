@@ -145,14 +145,17 @@ def _str_list(lock: dict[str, Any] | None, key: str) -> list[str]:
 
 
 def user_java_files(out: Path) -> list[Path]:
-    """Hand-written Java of every module (`<module>/src/main/java`)."""
+    """Hand-written Java of every module (`<module>/src/main/java`, `src/test/java`)."""
     if not out.is_dir():
         return []
     found: list[Path] = []
     for module in sorted(p for p in out.iterdir() if p.is_dir() and not p.name.startswith(".")):
-        root = module / "src" / "main" / "java"
-        if root.is_dir() and not root.is_symlink():
-            found += sorted(p for p in root.rglob("*.java") if p.is_file() and not p.is_symlink())
+        for kind in ("main", "test"):
+            root = module / "src" / kind / "java"
+            if root.is_dir() and not root.is_symlink():
+                found += sorted(
+                    p for p in root.rglob("*.java") if p.is_file() and not p.is_symlink()
+                )
     return found
 
 
