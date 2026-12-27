@@ -137,7 +137,7 @@ public abstract class {{ s.name }}ViewModelBase extends ScreenViewModel {
         }
 {% endif %}
 {% if s.load %}
-        call(() -> api.load(), loadRunning, this::onLoad, this::onLoadFailure);
+        call(() -> api.load(), loadRunning, {{ "this::fill" if s.load_fills else "this::onLoad" }}, this::onLoadFailure);
 {% endif %}
     }
 {% if s.listener %}
@@ -156,7 +156,18 @@ public abstract class {{ s.name }}ViewModelBase extends ScreenViewModel {
         return loadRunning.getReadOnlyProperty();
     }
 
+{% if s.load_fills %}
+    private void fill({{ s.load.name }} data) {
+{% for prop, getter in s.load_fills %}
+        {{ prop }}.setAll(rows(data.{{ getter }}()));
+{% endfor %}
+        onLoad(data);
+    }
+
+    /** Called with the data loaded when the screen is shown, after the lists are filled. */
+{% else %}
     /** Called with the data loaded when the screen is shown. */
+{% endif %}
     protected void onLoad({{ s.load.name }} data) {
     }
 

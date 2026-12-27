@@ -271,6 +271,32 @@ class FieldKind(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class Column:
+    """A table column, or a value a list's row template shows."""
+
+    field: str  # Java name of the item's field
+    title: str  # header text; "" in a list template
+    node_id: str  # the header text (table) or the template text (list)
+    width: float = 0.0  # designed column width (table)
+
+
+@dataclass(frozen=True, slots=True)
+class Collection:
+    """What the design says about a combo, list or table (Stage 9)."""
+
+    columns: tuple[Column, ...] = ()  # empty: items are plain strings
+    template_id: str | None = None  # list: the designed row, drawn for every item
+    header_id: str | None = None  # table: the header row
+    row_ids: tuple[str, ...] = ()  # table: designed data rows (style of the rows)
+    samples: tuple[tuple[str, ...], ...] = ()  # design texts per row, in column order
+    fixed: bool = False  # combo {options=A|B}: the samples are the items, no backend
+    selected: str | None = None  # combo: the designed value, when it is one of the items
+    source: str | None = None  # load response field that fills it
+    live: bool = False  # the backend also pushes changes (collections.<id>.update: live)
+    max_rate: int = 30
+
+
+@dataclass(frozen=True, slots=True)
 class FieldSpec:
     java_name: str
     kind: FieldKind
@@ -281,6 +307,7 @@ class FieldSpec:
     update: str | None = None  # event | stream (state)
     max_rate: int | None = None
     options: tuple[str, ...] = ()  # radio values
+    collection: Collection | None = None  # combo / list / table
 
 
 class ActionKind(StrEnum):

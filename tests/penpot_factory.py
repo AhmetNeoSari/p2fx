@@ -24,7 +24,7 @@ import zipfile
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import zstandard
 
@@ -1528,7 +1528,7 @@ def build_controls(builder: DesignBuilder | None = None) -> tuple[DesignBuilder,
         ("items", "list:items", 24, 310, 200, 60, {}, None),
         ("day", "date:day", 24, 380, 200, 30, {}, None),
         ("level", "slider:level", 24, 420, 200, 24, {}, None),
-        ("load", "progress:load", 24, 450, 200, 12, {}, None),
+        ("charge", "progress:charge", 24, 450, 200, 12, {}, None),
         ("lamp", "status:lamp", 24, 470, 120, 30, instance("Lamp"), "OK"),
         ("valve", "switch:valve", 24, 510, 80, 30, instance("Valve"), "On"),
         ("save", "button:save", 24, 550, 120, 36, instance("Btn"), "Kaydet"),
@@ -1728,4 +1728,86 @@ def build_parts(
 PARTS_YAML = """\
 project:
   package: com.example.parts
+"""
+
+
+# -- Stage 9: data ------------------------------------------------------------------------
+
+DATA_SIZE: Final = (680, 420)
+DATA_ORDERS: Final = (
+    ("Ayşe Yılmaz", "€1,250.50", "Açık"),
+    ("Mehmet Demir", "€980", "Kapalı"),
+    ("Can Öz", "€12,400", "Açık"),
+)
+DATA_ALERTS: Final = (
+    ("Satış uyarısı", "Hedefin %75'i"),
+    ("Stok uyarısı", "Vana 3 düşük"),
+)
+
+
+def build_data(builder: DesignBuilder | None = None) -> tuple[DesignBuilder, dict[str, str]]:
+    """Stage 9: a designed table, a list of cards and two combos on one screen.
+
+    - table:orders, rows drawn in a column flex: a grey header row (Müşteri, Tutar, Durum)
+      and three sample rows, white and light grey in turn;
+    - list:alerts, a column flex with gap 8: two cards, each with label:title and
+      label:detail;
+    - combo:mode {options=Otomatik|Manuel} (fixed items) and combo:city (from the backend);
+    - button:apply sends the inputs (the combos' selections); label:errorMessage.
+    """
+    b = builder or DesignBuilder()
+    f = b.file("Data")
+    page = b.page(f, "Screens")
+    ids: dict[str, str] = {}
+    width, height = DATA_SIZE
+    screen = ids["Orders"] = b.add(page, "frame", "screen:Orders", w=width, h=height,
+                                   fills=WHITE)  # fmt: skip
+    table = ids["orders"] = b.add(page, "frame", "table:orders", screen, x=20, y=20, w=400,
+                                  h=128, fills=WHITE, strokes=_stroke("#CBD5E1"),
+                                  **_flex("column", 0))  # fmt: skip
+    columns = (12, 172, 292)
+
+    def row(name: str, y: float, values: tuple[str, ...], fill: str, weight: str) -> str:
+        shape = b.add(page, "frame", name, table, x=20, y=y, w=400, h=32, fills=_fill(fill))
+        for x, value in zip(columns, values, strict=True):
+            content = text_content(value, size="13", weight=weight, color="#0F172A")
+            b.add(page, "text", value, shape, x=20 + x, y=y + 7, w=110, h=18, content=content)
+        return shape
+
+    ids["header"] = row("header", 20, ("Müşteri", "Tutar", "Durum"), "#E2E8F0", "700")
+    for index, values in enumerate(DATA_ORDERS):
+        ids[f"row{index}"] = row(f"row {index}", 52 + 32 * index, values,
+                                 "#FFFFFF" if index % 2 == 0 else "#F8FAFC", "400")  # fmt: skip
+
+    alerts = ids["alerts"] = b.add(page, "frame", "list:alerts", screen, x=440, y=20, w=220,
+                                   h=200, **_flex("column", 8))  # fmt: skip
+    for index, (title, detail) in enumerate(DATA_ALERTS):
+        y = 20 + 64 * index
+        card = ids[f"card{index}"] = b.add(page, "frame", "card", alerts, x=440, y=y, w=220,
+                                           h=56, fills=_fill("#FEF3C7"))  # fmt: skip
+        b.add(page, "text", "label:title", card, x=452, y=y + 8, w=196, h=18,
+              content=text_content(title, size="13", weight="700"))  # fmt: skip
+        b.add(page, "text", "label:detail", card, x=452, y=y + 30, w=196, h=18,
+              content=text_content(detail, size="12", color="#78350F"))  # fmt: skip
+
+    for name, layer, x, value in (
+        ("mode", "combo:mode {options=Otomatik|Manuel}", 20, "Otomatik"),
+        ("city", "combo:city", 200, "Ankara"),
+    ):
+        ids[name] = b.add(page, "frame", layer, screen, x=x, y=180, w=160, h=32,
+                          fills=WHITE, strokes=_stroke("#94A3B8"))  # fmt: skip
+        b.add(page, "text", value, ids[name], x=x + 10, y=187, w=120, h=18,
+              content=text_content(value))  # fmt: skip
+    ids["apply"] = b.add(page, "frame", "button:apply", screen, x=20, y=240, w=120, h=36,
+                         fills=BLUE)  # fmt: skip
+    b.add(page, "text", "Uygula", ids["apply"], x=32, y=248, w=96, h=20,
+          content=text_content("Uygula", color="#FFFFFF"))  # fmt: skip
+    b.add(page, "text", "label:errorMessage", screen, x=20, y=290, w=400, h=20,
+          content=text_content(" "))  # fmt: skip
+    return b, ids
+
+
+DATA_YAML = """\
+project:
+  package: com.example.data
 """

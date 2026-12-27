@@ -18,7 +18,14 @@ from xml.sax.saxutils import quoteattr
 from penpot2fx import ir
 from penpot2fx.analyzer.convert import fmt
 from penpot2fx.generators.files import GENERATED_NOTE
-from penpot2fx.generators.javamodel import GenerationError, JControl, JScreen, anchor_class
+from penpot2fx.generators.javamodel import (
+    GenerationError,
+    JControl,
+    JScreen,
+    anchor_class,
+    column_field,
+    upper_first,
+)
 from penpot2fx.naming import Role
 
 CONTAINER_ROLES: Final = frozenset({Role.FORM, Role.INCLUDE, Role.SCREEN, Role.DIALOG})
@@ -85,6 +92,21 @@ class ScreenOutput:
     css: str
     messages: list[tuple[str, str]]
     notes: list[Note]
+    cells: dict[str, str] = field(default_factory=dict)  # list -> its row template's FXML
+
+
+# selected rows of a list or table without a designed selected state (SPEC 5.3)
+SELECTED_ROW: Final = "rgba(0, 0, 0, 0.06)"
+
+
+def cell_fxml_name(js: JScreen, collection: str) -> str:
+    """FXML of a list's row template, next to the screen's."""
+    return f"{js.name}{upper_first(collection)}Row.fxml"
+
+
+def cell_id(column: ir.Column) -> str:
+    """fx:id of a value in a row template; 'item' for a list of plain strings."""
+    return column.field or "item"
 
 
 def color_css(color: ir.Color, opacity: float = 1.0) -> str:
@@ -118,6 +140,7 @@ CSS_PROPERTIES: Final = frozenset(
         "-fx-background-repeat",
         "-fx-background-size",
         "-fx-blend-mode",
+        "-fx-cell-size",  # Cell: row height of lists and tables
         "-fx-border-color",
         "-fx-border-insets",
         "-fx-border-radius",
@@ -129,9 +152,11 @@ CSS_PROPERTIES: Final = frozenset(
         "-fx-font-size",
         "-fx-font-style",
         "-fx-font-weight",
+        "-fx-max-width",  # Region: lets a column header's label use the column's width
         "-fx-opacity",
         "-fx-padding",
         "-fx-prompt-text-fill",
+        "-fx-size",  # TableColumnHeader: header height
         "-fx-strikethrough",
         "-fx-stroke",
         "-fx-stroke-dash-array",
@@ -227,6 +252,10 @@ class _ScreenWriter:
         self.notes: list[Note] = []
         self.classes: dict[str, str] = {}
         self.controls = {c.node.id: c for c in js.controls}
+        # combo / list / table node -> what the design says about its items (ADR-014)
+        self.collections = {f.node_ids[0]: f for f in js.screen.fields if f.collection is not None}
+        self.cells: dict[str, str] = {}  # list -> row template FXML
+        self.cell_ids: dict[str, str] = {}  # node in a row template -> fx:id
         # nodes that overlays are placed against, on any screen (SPEC 5.4)
         self.anchors = {
             a.navigation.overlay.anchor
@@ -329,6 +358,8 @@ class _ScreenWriter:
                 self.note("ham SVG yerine boş kutu kondu", 0, path)
         if control is not None and control.control_class:
             element.attrs.insert(0, ("fx:id", control.java_name))
+        elif node.id in self.cell_ids:
+            element.attrs.insert(0, ("fx:id", self.cell_ids[node.id]))
         if node.id in self.effects:
             element.text_children.append(self.effects[node.id])
         if node.id in self.anchors:
@@ -346,6 +377,13 @@ class _ScreenWriter:
             # a control's icon: the control places it; a region keeps its designed size
             if element.tag not in ("SVGPath", "Ellipse", "BoolShape"):
                 element.attrs += self.size_attrs(node, "fix", "fix")
+        elif parent_kind == "cell":
+            # a row template: as wide as the list (the cell sets its width), designed height
+            element.attrs += [
+                ("prefWidth", fmt(node.rect.width)),
+                ("prefHeight", fmt(node.rect.height)),
+                ("minHeight", "-Infinity"),
+            ]
         else:
             element.attrs += [
                 ("prefWidth", fmt(node.rect.width)),
@@ -1028,7 +1066,9 @@ class _ScreenWriter:
         package = "image" if control.control_class == "ImageView" else "control"
         tag = self.use(f"javafx.scene.{package}.{control.control_class}")
         attrs: list[tuple[str, str]] = []
-        text_node = _text_of(node)
+        rows = control.role in (Role.LIST, Role.TABLE)
+        # a list or table draws its rows itself: its texts are not the control's text
+        text_node = None if rows else _text_of(node)
         text = _display_text(text_node.text) if text_node and text_node.text else ""
         name = control.java_name
         if control.control_class in TEXTUAL_CONTROLS and text_node is not None:
@@ -1066,14 +1106,167 @@ class _ScreenWriter:
             parts, display, gap = graphic
             element.attrs += [("contentDisplay", display), ("graphicTextGap", fmt(gap))]
             element.text_children.append("<graphic>\n" + "\n".join(parts) + "\n</graphic>")
-        elif any(
+        elif not rows and any(
             c is not text_node and c.kind is not ir.NodeKind.TEXT and not c.style.hidden
             for c in node.walk()[1:]
         ):
             self.note("kontrolün içindeki ikon ve süsler çizilmedi", 0, path)
         if control.control_class != "ImageView":
             element.attrs.append(("styleClass", self.control_style(node, control, text_node, path)))
+        spec = self.collections.get(node.id)
+        if control.role is Role.COMBO:
+            # the value is drawn by the combo's button cell, which has a padding of its own
+            font = self.font_props(text_node, path) if text_node is not None else []
+            self.rules.append(
+                (f"#{control.java_name} > .list-cell",
+                 [("-fx-padding", "0"), ("-fx-background-color", "transparent"),
+                  *[p for p in font if p[0] == "-fx-text-fill"]])
+            )  # fmt: skip
+        if spec is not None and spec.collection is not None:
+            if control.role is Role.TABLE:
+                self.table(element, node, control, spec.collection, path)
+            elif control.role is Role.LIST:
+                self.list_rows(node, control, spec.collection, path)
         return element
+
+    # -- lists and tables (ADR-014) --------------------------------------------------------
+
+    def table(
+        self,
+        element: _Element,
+        node: ir.Node,
+        control: JControl,
+        collection: ir.Collection,
+        path: str,
+    ) -> None:
+        name = control.java_name
+        column_tag = self.use("javafx.scene.control.TableColumn")
+        columns = collection.columns or (ir.Column("", "", node.id, node.rect.width),)
+        lines = ["<columns>"]
+        for column in columns:
+            key = f"{self.js.css_name}.{name}.{cell_id(column)}.title"
+            attrs = [
+                ("fx:id", column_field(name, column)),
+                ("text", self.message(key, column.title)),
+                ("prefWidth", fmt(column.width or node.rect.width / len(columns))),
+            ]
+            lines.append(f"    <{column_tag}{''.join(f' {k}={quoteattr(v)}' for k, v in attrs)}/>")
+        lines.append("</columns>")
+        # the view spreads the columns over the table's width in the designed proportions
+        # (CONSTRAINED_RESIZE_POLICY makes them equal on the first layout)
+        element.text_children.append("\n".join(lines))
+        nodes = {n.id: n for n in node.walk()}
+        selector = f"#{name}"
+        self.rules.append(
+            (f"{selector} .column-header-background, {selector} .column-header, "
+             f"{selector} .filler, {selector} .table-row-cell, {selector} .table-cell",
+             [("-fx-background-color", "transparent"), ("-fx-border-color", "transparent"),
+              ("-fx-background-insets", "0")])
+        )  # fmt: skip
+        header = nodes.get(collection.header_id or "")
+        if header is not None:
+            self.rules.append(
+                (f"{selector} .column-header-background", _paint(self.box_props(header, path)))
+            )
+            self.rules.append(
+                (
+                    f"{selector} .column-header",
+                    [("-fx-size", fmt(header.rect.height)), ("-fx-padding", "0")],
+                )
+            )
+            title = nodes.get(columns[0].node_id)
+            if title is not None and title.text is not None:
+                inset = max(0.0, title.rect.x)
+                self.rules.append(
+                    (f"{selector} .column-header .label",
+                     [*self.font_props(title, path), ("-fx-padding", f"0 0 0 {fmt(inset)}"),
+                      ("-fx-max-width", "100000"),
+                      ("-fx-alignment", _css_pos("center", title.text.paragraphs[0].align
+                                                 if title.text.paragraphs else "left"))])
+                )  # fmt: skip
+        data = [nodes[i] for i in collection.row_ids if i in nodes]
+        if data:
+            first = data[0]
+            row = _paint(self.box_props(first, path))
+            self.rules.append(
+                (f"{selector} .table-row-cell", [*row, ("-fx-cell-size", fmt(first.rect.height))])
+            )
+            if len(data) > 1:
+                second = _paint(self.box_props(data[1], path))
+                if second != row:
+                    # alternating rows
+                    self.rules.append(
+                        (
+                            f"{selector} .table-row-cell:odd",
+                            second or [("-fx-background-color", "transparent")],
+                        )
+                    )
+            cell = next((n for n in first.walk() if n.text is not None), None)
+            if cell is not None:
+                font = [p for p in self.font_props(cell, path) if p[0] != "-fx-text-alignment"]
+                inset = max(0.0, cell.rect.x) if cell is not first else 0.0
+                pad = ("-fx-padding", f"0 0 0 {fmt(inset)}")
+                self.rules.append(
+                    (f"{selector} .table-cell", [*font, pad, ("-fx-alignment", "CENTER_LEFT")])
+                )
+        self.rules.append(
+            (
+                f"{selector} .table-row-cell:filled:selected",
+                [("-fx-background-color", SELECTED_ROW)],
+            )
+        )
+
+    def list_rows(
+        self, node: ir.Node, control: JControl, collection: ir.Collection, path: str
+    ) -> None:
+        name = control.java_name
+        selector = f"#{name}"
+        gap = node.layout.row_gap if isinstance(node.layout, ir.FlexLayout) else 0.0
+        padding = (
+            node.layout.padding if isinstance(node.layout, (ir.FlexLayout, ir.GridLayout)) else None
+        )
+        if padding is not None:
+            self.rules.append(
+                (
+                    selector,
+                    [
+                        (
+                            "-fx-padding",
+                            _pad_css(
+                                (padding.top, padding.right, padding.bottom, padding.left),
+                                _border_inset(node.style),
+                            ),
+                        )
+                    ],
+                )
+            )
+        self.rules.append(
+            (f"{selector} .list-cell",
+             [("-fx-background-color", "transparent"), ("-fx-padding", f"0 0 {fmt(gap)} 0")])
+        )  # fmt: skip
+        self.rules.append(
+            (f"{selector} .list-cell:filled:selected", [("-fx-background-color", SELECTED_ROW)])
+        )
+        template = next((n for n in node.children if n.id == collection.template_id), None)
+        if template is None:
+            return
+        self.cells[name] = self.cell_document(template, collection, f"{path}/{template.name}")
+
+    def cell_document(self, template: ir.Node, collection: ir.Collection, path: str) -> str:
+        """A list's row template: drawn like the screen, styled by the screen's CSS; the
+        values the items fill have an fx:id."""
+        saved, self.imports = self.imports, set()
+        self.cell_ids = {c.node_id: cell_id(c) for c in collection.columns}
+        root = self.element(template, None, "cell", path, (True, False))
+        self.cell_ids = {}
+        root.attrs.insert(0, ("xmlns:fx", "http://javafx.com/fxml/1"))
+        root.attrs.insert(0, ("xmlns", "http://javafx.com/javafx/11"))
+        lines = ['<?xml version="1.0" encoding="UTF-8"?>', f"<!-- {GENERATED_NOTE} -->", ""]
+        lines += [f"<?import {imp}?>" for imp in sorted(self.imports)]
+        lines.append("")
+        self._write(root, 0, lines)
+        self.imports = saved
+        return "\n".join(lines) + "\n"
 
     def graphic(
         self, node: ir.Node, control: JControl, text_node: ir.Node | None, path: str
@@ -1326,7 +1519,12 @@ class _ScreenWriter:
     ) -> str:
         cls = self.style_class(node)
         props = self.box_props(node, path)
-        designed = bool(node.style.fills or node.style.strokes) or control.control_class == "Label"
+        # a list or table draws its rows from the design: nothing behind them is designed too
+        designed = (
+            bool(node.style.fills or node.style.strokes)
+            or control.control_class == "Label"
+            or control.role in (Role.LIST, Role.TABLE)
+        )
         if designed:
             if not any(k == "-fx-background-color" for k, _ in props):
                 props.insert(0, ("-fx-background-color", "transparent"))
@@ -1599,6 +1797,11 @@ def _display_text(text: ir.Text) -> str:
     )
 
 
+def _paint(props: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The background and border of box props: what a row or header shows."""
+    return [(k, v) for k, v in props if k.startswith(("-fx-background", "-fx-border"))]
+
+
 def _text_of(node: ir.Node) -> ir.Node | None:
     if node.text is not None:
         return node
@@ -1627,7 +1830,9 @@ def render_screen(
     """`parts`: include part name -> the part's FXML as a class path resource."""
     writer = _ScreenWriter(js, controller, design, parts)
     fxml = writer.document()
-    return ScreenOutput(fxml, writer.css(), sorted(writer.messages.items()), writer.notes)
+    return ScreenOutput(
+        fxml, writer.css(), sorted(writer.messages.items()), writer.notes, writer.cells
+    )
 
 
 def group_notes(notes: list[Note]) -> dict[tuple[str, int], list[str]]:

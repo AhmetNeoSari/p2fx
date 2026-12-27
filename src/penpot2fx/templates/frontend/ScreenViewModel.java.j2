@@ -2,6 +2,8 @@
 package {{ p.frontend }};
 
 import java.text.MessageFormat;
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 import java.util.MissingResourceException;
 import java.util.Objects;
@@ -43,6 +45,11 @@ public abstract class ScreenViewModel {
 
     protected final void setErrorMessage(String message) {
         errorMessage.set(message == null ? "" : message);
+    }
+
+    /** The rows of a backend answer; an empty list for null. */
+    protected static <T> List<T> rows(List<T> list) {
+        return list == null ? Collections.<T>emptyList() : list;
     }
 
     /** True while the screen is shown. */

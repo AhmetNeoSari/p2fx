@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from penpot2fx import fonts, ir
-from penpot2fx.analyzer import convert, states
+from penpot2fx.analyzer import convert, rows, states
 from penpot2fx.config import ActionConfig, Config, ConfigFile, ScreenConfig
 from penpot2fx.diagnostics import Diagnostics
 from penpot2fx.identifiers import camel_case, constant_case, kebab_case, pascal_case
@@ -40,6 +40,7 @@ EVENT_TYPES: Final = frozenset(
 )
 INTERACTION_STATES: Final = frozenset({"default", "hover", "pressed", "disabled", "focus"})
 OUTPUT_ROLES: Final = frozenset({Role.LABEL, Role.PROGRESS, Role.IMAGE})
+ROW_ROLES: Final = frozenset({Role.LIST, Role.TABLE})  # rows drawn from the design
 STATE_PROPERTY_NAMES: Final = frozenset({"state", "status", "durum"})
 VALUE_KINDS: Final = {
     ir.FieldKind.STRING: "String",
@@ -144,6 +145,7 @@ class _Analyzer:
         self.screen_names: dict[str, str] = {}  # penpot board id -> screen name
         self.screen_aliases: dict[str, str] = {}  # ident / board name / java name -> screen name
         self.user_types: set[str] = set(self.config.types)
+        self.row_types: list[ir.TypeSpec] = []  # made from designed tables and lists
         self.pins: dict[str, str] = {}
         self.accept_renames = False
         self.renames: list[Rename] = []
@@ -395,12 +397,30 @@ class _Analyzer:
     # -- nodes -------------------------------------------------------------------------
 
     def _node(
-        self, page: Page, shape: Shape, parent: Shape | None, ctx: _ScreenContext, form: str | None
+        self,
+        page: Page,
+        shape: Shape,
+        parent: Shape | None,
+        ctx: _ScreenContext,
+        form: str | None,
+        in_rows: bool = False,
     ) -> ir.Node:
+        """`in_rows`: inside a list or table, whose rows are drawn from the design."""
         report = self._report(page, shape)
         assignment = self.assignments.get((page.id, shape.id)) if parent is not None else None
         if assignment and assignment.role in SCREEN_ROLES:
             assignment = None  # nested screens were reported in _find_screens
+        if assignment and in_rows and assignment.role is not Role.LABEL:
+            self.diagnostics.warn(
+                "row-control",
+                f"'{shape.name}' bir liste ya da tablo satırının içinde; satır içi kontroller "
+                "çevrilmez, görünümü çizilir",
+                page.describe(shape),
+                shape_id=shape.id,
+                penpot=True,
+            )
+            assignment = None
+        rows_below = in_rows or bool(assignment and assignment.role in ROW_ROLES)
         self._check_unsupported(page, shape, report)
         child_form = form
         if assignment and assignment.role is Role.FORM:
@@ -414,7 +434,7 @@ class _Analyzer:
             ()
             if include
             else tuple(
-                self._node(page, child, shape, ctx, child_form)
+                self._node(page, child, shape, ctx, child_form, rows_below)
                 for child in convert.ordered_children(shape, page)
             )
         )
@@ -462,7 +482,7 @@ class _Analyzer:
             include=include,
             children=children,
         )
-        if assignment:
+        if assignment and not in_rows:
             ctx.controls.append(_Control(node, assignment, shape, form))
         return node
 
@@ -590,22 +610,7 @@ class _Analyzer:
                     control
                 )
             elif role in (Role.COMBO, Role.LIST, Role.TABLE):
-                collection = ctx.config.collections.get(name)
-                item = JavaType("String")
-                if collection:
-                    try:
-                        item = parse_type(collection.item, self.user_types)
-                    except TypeError_ as exc:
-                        self._yaml_error(
-                            f"{ctx.name}.collections.{name}: {exc}",
-                            "screens",
-                            ctx.key,
-                            "collections",
-                            name,
-                        )
-                fields.append(
-                    ir.FieldSpec(name, ir.FieldKind.COLLECTION, role, (node.id,), type=item)
-                )
+                fields.append(self._collection_field(ctx, control, name))
             elif role is Role.DATE:
                 fields.append(ir.FieldSpec(name, ir.FieldKind.DATE, role, (node.id,)))
             elif role in (Role.SLIDER, Role.PROGRESS):
@@ -899,6 +904,182 @@ class _Analyzer:
             on_success=on_success,
         )
 
+    def _collection_field(self, ctx: _ScreenContext, control: _Control, name: str) -> ir.FieldSpec:
+        """A combo, list or table: its items, columns and sample rows (ADR-014)."""
+        role, node = control.assignment.role, control.node
+        cfg = ctx.config.collections.get(name)
+        path = ("screens", ctx.key, "collections", name)
+        where = ctx.page.describe(control.shape)
+        found = (
+            rows.table(node)
+            if role is Role.TABLE
+            else rows.listing(node)
+            if role is Role.LIST
+            else rows.combo(node)
+        )
+        for message in found.notes:
+            self.diagnostics.info(
+                "collection-design", f"'{name}': {message}", where, shape_id=node.id, penpot=True
+            )
+        options = list(cfg.options) if cfg and cfg.options else []
+        flag = control.assignment.flag("options")
+        if flag and not options:
+            options = [o.strip() for o in flag.split("|") if o.strip()]
+        if options and role is not Role.COMBO:
+            self.diagnostics.warn(
+                "options-not-combo",
+                f"'{name}': sabit seçenekler (options) yalnızca combo için; yok sayıldı",
+                where,
+                shape_id=node.id,
+            )
+            options = []
+        columns = list(found.columns)
+        if cfg and cfg.item:
+            try:
+                item = parse_type(cfg.item, self.user_types)
+            except TypeError_ as exc:
+                self._yaml_error(f"{ctx.name}.collections.{name}: {exc}", *path, "item")
+                item = JavaType("String")
+            columns = self._fit_columns(columns, item, name, where)
+        elif columns and any(c.field for c in columns):
+            item = self._row_type(ctx, name, [c.field for c in columns])
+        else:
+            item = JavaType("String")
+        samples = tuple(s[: len(columns)] if columns else s[:1] for s in found.samples)
+        collection = ir.Collection(
+            columns=tuple(columns),
+            template_id=found.template_id,
+            header_id=found.header_id,
+            row_ids=tuple(found.row_ids),
+            samples=tuple((o,) for o in options) if options else samples,
+            fixed=bool(options),
+            selected=(
+                found.samples[0][0]
+                if options and found.samples and found.samples[0][0] in options
+                else None
+            ),
+            source=cfg.source if cfg else None,
+            live=bool(cfg and cfg.update == "live"),
+            max_rate=cfg.maxRate if cfg else 30,
+        )
+        return ir.FieldSpec(
+            name, ir.FieldKind.COLLECTION, role, (node.id,), type=item, collection=collection
+        )
+
+    def _fit_columns(
+        self, columns: list[ir.Column], item: JavaType, name: str, where: str
+    ) -> list[ir.Column]:
+        """Columns of a p2fx.yaml item type: by name, then by position (ADR-014)."""
+        if not columns:
+            return columns
+        if not item.user:
+            return [replace(columns[0], field="")]  # the item itself
+        members = [camel_case(m) for m in self.config.types.get(item.name, {})]
+        out: list[ir.Column] = []
+        free = [m for m in members if m not in {c.field for c in columns}]
+        for column in columns:
+            if column.field in members:
+                out.append(column)
+            elif free:
+                out.append(replace(column, field=free.pop(0)))
+            else:
+                self.diagnostics.warn(
+                    "column-unknown",
+                    f"'{name}': '{column.title or column.field}' kolonu {item.name} tipinde yok; "
+                    "kolon çizilmedi",
+                    where,
+                    shape_id=column.node_id,
+                )
+        return out
+
+    def _row_type(self, ctx: _ScreenContext, name: str, members: list[str]) -> JavaType:
+        """A contract class for the rows of a designed table or list: String members."""
+        taken = self.user_types | {t.name for t in self.row_types}
+        type_name = pascal_case(name) + "Row"
+        if type_name in taken:
+            type_name = ctx.name + type_name
+        n = 2
+        while type_name in taken:
+            type_name, n = f"{ctx.name}{pascal_case(name)}Row{n}", n + 1
+        fields = tuple(ir.DataField(m, JavaType("String")) for m in members if m)
+        self.row_types.append(ir.TypeSpec(type_name, fields))
+        return JavaType(type_name, user=True)
+
+    def _load(
+        self, ctx: _ScreenContext, fields: list[ir.FieldSpec]
+    ) -> tuple[tuple[ir.DataField, ...], list[ir.FieldSpec]]:
+        """The screen's load response; collections without one get it implicitly, one list
+        per collection (ADR-014). Returns the response and the fields with their source."""
+        key = ctx.key
+        filled = [f for f in fields if f.collection and not f.collection.fixed]
+        if ctx.config.load is None:
+            load = tuple(
+                ir.DataField(f.collection.source or f.java_name, JavaType("List", (f.type,)))
+                for f in filled
+                if f.collection and f.type
+            )
+            if len({d.name for d in load}) != len(load):
+                self._yaml_error(
+                    f"{ctx.name}.collections: iki koleksiyon aynı source alanını kullanıyor",
+                    "screens",
+                    key,
+                    "collections",
+                )
+            out = [
+                replace(
+                    f,
+                    collection=replace(f.collection, source=f.collection.source or f.java_name),
+                )
+                if f in filled and f.collection
+                else f
+                for f in fields
+            ]
+            return load, out
+        load = self._data_fields(ctx.config.load.response, ("screens", key, "load", "response"))
+        by_name = {d.name: d for d in load}
+        out = []
+        for f in fields:
+            if f not in filled or f.collection is None:
+                out.append(f)
+                continue
+            source = f.collection.source
+            if source is None and f.java_name in by_name:
+                source = f.java_name
+            if source is not None and source not in by_name:
+                self._yaml_error(
+                    f"{ctx.name}.collections.{f.java_name}.source: load cevabında '{source}' yok",
+                    "screens",
+                    key,
+                    "collections",
+                    f.java_name,
+                    "source",
+                    hint=f"load cevabındaki alanlar: {', '.join(sorted(by_name)) or 'yok'}",
+                )
+                source = None
+            elif source is not None and by_name[source].type != JavaType(
+                "List", (f.type or JavaType("String"),)
+            ):
+                expected = f"List<{f.type.render() if f.type else 'String'}>"
+                self._yaml_error(
+                    f"{ctx.name}.load.response.{source}: '{f.java_name}' için tipi "
+                    f"{expected} olmalı",
+                    "screens",
+                    key,
+                    "load",
+                    "response",
+                    source,
+                )
+                source = None
+            if source is None:
+                self.diagnostics.info(
+                    "collection-unfilled",
+                    f"'{ctx.name}.{f.java_name}' load ile dolmuyor; kendi kodunuzla doldurun",
+                    ctx.page.describe(ctx.board),
+                    shape_id=f.node_ids[0],
+                )
+            out.append(replace(f, collection=replace(f.collection, source=source)))
+        return load, out
+
     def _data_fields(
         self, raw: dict[str, str], path: tuple[str | int, ...]
     ) -> tuple[ir.DataField, ...]:
@@ -956,7 +1137,7 @@ class _Analyzer:
             specs.append(
                 ir.TypeSpec(pascal_case(name), self._data_fields(members, ("types", name)))
             )
-        return tuple(specs)
+        return (*specs, *self.row_types)
 
     def _colors(self) -> tuple[tuple[str, ir.Color], ...]:
         out: dict[str, ir.Color] = {}
@@ -1102,15 +1283,11 @@ class _Analyzer:
         return tuple(assets)
 
     def _screen_ir(self, ctx: _ScreenContext, *, dialog: bool = False) -> ir.Screen:
-        page, board, name, screen_config, key = ctx.page, ctx.board, ctx.name, ctx.config, ctx.key
+        page, board, name = ctx.page, ctx.board, ctx.name
         root = self._node(page, board, None, ctx, None)
         fields, actions = self._fields_and_actions(ctx)
         self._check_members(ctx, fields, actions)
-        load = (
-            self._data_fields(screen_config.load.response, ("screens", key, "load", "response"))
-            if screen_config.load
-            else ()
-        )
+        load, fields = self._load(ctx, fields)
         if any(
             a.kind in (ir.ActionKind.BACKEND, ir.ActionKind.COMMAND) for a in actions
         ) and not any(c.node.java_name == "errorMessage" for c in ctx.controls):
@@ -1387,11 +1564,16 @@ def _form_of(ctx: _ScreenContext, spec: ir.FieldSpec) -> str | None:
 
 
 def _is_input(spec: ir.FieldSpec) -> bool:
-    """A value the user enters: labels, progress bars and images are outputs."""
+    """A value the user enters: labels, progress bars and images are outputs; a combo's
+    selection is an input."""
+    if spec.kind is ir.FieldKind.COLLECTION:
+        return spec.role is Role.COMBO
     return spec.kind in VALUE_KINDS and spec.role not in OUTPUT_ROLES
 
 
 def _data_field(spec: ir.FieldSpec) -> ir.DataField:
+    if spec.kind is ir.FieldKind.COLLECTION:
+        return ir.DataField(spec.java_name, spec.type or JavaType("String"))
     return ir.DataField(
         spec.java_name, JavaType(VALUE_KINDS[spec.kind]), sensitive=spec.role is Role.PASSWORD
     )

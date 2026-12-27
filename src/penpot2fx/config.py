@@ -70,8 +70,13 @@ class LoadConfig(_Strict):
 
 
 class CollectionConfig(_Strict):
-    item: str
-    source: str | None = None
+    """A combo, list or table (ADR-014). Without `item` a row type is made from the design."""
+
+    item: str | None = None
+    source: str | None = None  # load response field that fills it
+    options: list[str] | None = None  # combo: fixed items, no backend
+    update: Literal["load", "live"] = "load"  # live: the backend also pushes changes
+    maxRate: PositiveInt = 30
 
 
 class StateConfig(_Strict):

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import datetime
+import re
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Final
@@ -16,6 +18,7 @@ from penpot2fx.generators import fxml, javamodel
 from penpot2fx.generators.files import GENERATED_NOTE, USER_NOTE, OutputFile, Owner
 from penpot2fx.generators.javamodel import (
     JAction,
+    JControl,
     JDataClass,
     JProject,
     JProperty,
@@ -83,6 +86,73 @@ def _resource_path(package: str, name: str, module: str) -> str:
 
 def _simple(qualified: str) -> str:
     return qualified.rsplit(".", 1)[1]
+
+
+_NUMBER: Final = re.compile(r"-?\d[\d.,]*")
+
+
+def _number(text: str) -> str | None:
+    """The number in a design text ('€6,200' -> '6200', '1.234,5' -> '1234.5')."""
+    found = _NUMBER.search(text.replace(" ", ""))
+    if found is None:
+        return None
+    raw = found.group().rstrip(".,")
+    if "," in raw and "." in raw:
+        decimal = "," if raw.rfind(",") > raw.rfind(".") else "."
+        raw = raw.replace("." if decimal == "," else ",", "").replace(",", ".")
+    elif "," in raw:
+        head, _, tail = raw.rpartition(",")
+        raw = raw.replace(",", "") if len(tail) == 3 else f"{head.replace(',', '')}.{tail}"
+    elif raw.count(".") > 1 or (raw.count(".") == 1 and len(raw.rpartition(".")[2]) == 3):
+        raw = raw.replace(".", "") if raw.count(".") > 1 else raw
+    return raw
+
+
+def _literal(text: str, jtype: JType, imports: set[str]) -> str:
+    """A design text as a Java value of `jtype`; a zero value when it does not fit."""
+    name = jtype.text
+    if name == "String":
+        return java_string(text)
+    if name in ("boolean", "Boolean"):
+        return "true" if text.strip().casefold() in ("true", "yes", "evet", "on", "1") else "false"
+    if name == "LocalDate":
+        return _date_literal(text, imports)
+    return _number_literal(name, _number(text), imports)
+
+
+def _number_literal(name: str, number: str | None, imports: set[str]) -> str:
+    if name == "BigDecimal":
+        imports.add("java.math.BigDecimal")
+        return f'new BigDecimal("{number}")' if number else "BigDecimal.ZERO"
+    integral = number.split(".")[0] if number else "0"
+    real = repr(float(number)) if number else "0.0"
+    forms = {
+        "int": integral,
+        "Integer": integral,
+        "long": f"{integral}L",
+        "Long": f"{integral}L",
+        "double": real,
+        "Double": real,
+        "float": f"{real}f",
+        "Float": f"{real}f",
+    }
+    return forms.get(name, "null")
+
+
+def _date_literal(text: str, imports: set[str]) -> str:
+    imports.add("java.time.LocalDate")
+    found = re.search(r"(\d{4})-(\d{2})-(\d{2})", text) or re.search(
+        r"(\d{2})[./](\d{2})[./](\d{4})", text
+    )
+    if found is None:
+        return "LocalDate.of(2024, 1, 1)"
+    a, b, c = (int(g) for g in found.groups())
+    year, month, day = (a, b, c) if a > 31 else (c, b, a)
+    try:
+        datetime.date(year, month, day)
+    except ValueError:
+        return "LocalDate.of(2024, 1, 1)"
+    return f"LocalDate.of({year}, {month}, {day})"
 
 
 def _imports(names: Iterable[str], package: str) -> list[str]:
@@ -279,6 +349,11 @@ class _Generator:
         self.add_text(
             _resource_path(s.frontend_package, f"{s.css_name}.css", "frontend"), output.css
         )
+        for collection, cell in sorted(output.cells.items()):
+            self.add_text(
+                _resource_path(s.frontend_package, fxml.cell_fxml_name(s, collection), "frontend"),
+                cell,
+            )
         self.messages.update(output.messages)
         self.notes.extend(output.notes)
         self.add(
@@ -299,11 +374,17 @@ class _Generator:
         )
         bindings, handlers, imports = self.view_code(s)
         controls = [c for c in s.controls if c.control_class]
+        columns = self.table_columns(s, imports)
+        resources = any("resources" in line for line in bindings)
+        if resources:
+            imports.add("java.util.ResourceBundle")
         self.add(
             _java_path(s.frontend_package, f"{s.name}ViewBase", "frontend"),
             "frontend/ViewBase.java.j2",
             s=s,
             controls=controls,
+            columns=columns,
+            resources=resources,
             bindings=bindings,
             handlers=handlers,
             imports=_imports(imports, s.frontend_package),
@@ -389,7 +470,7 @@ class _Generator:
             elif role is Role.PROGRESS and prop:
                 bindings.append(f"{n}.progressProperty().bind({vm});")
             elif role in (Role.COMBO, Role.LIST, Role.TABLE) and prop:
-                bindings.append(f"{n}.setItems(viewModel.get{javamodel.upper_first(n)}());")
+                bindings += self.collection_binding(s, c, prop, imports)
             elif role is Role.IMAGE and prop:
                 imports.add(f"{p.frontend}.ViewSupport")
                 bindings.append(f"{n}.imageProperty().bind(ViewSupport.image({vm}));")
@@ -446,6 +527,77 @@ class _Generator:
                 f"ViewSupport.selectByUserData({local}, viewModel.{group}Property().get());",
             ]
         return bindings, handlers, imports
+
+    def table_columns(self, s: JScreen, imports: set[str]) -> list[tuple[str, str]]:
+        """@FXML table columns of the ViewBase: (declared type, fx:id)."""
+        out = []
+        for c in s.controls:
+            prop = s.property(c.java_name)
+            spec = prop.field if prop else None
+            if c.role is not Role.TABLE or prop is None or spec is None or spec.collection is None:
+                continue
+            imports.add("javafx.scene.control.TableColumn")
+            imports.update(prop.value_type.imports)
+            columns = spec.collection.columns or (ir.Column("", "", c.node.id),)
+            for column in columns:
+                out.append(
+                    (
+                        f"TableColumn<{prop.value_type.boxed}, Object>",
+                        javamodel.column_field(c.java_name, column),
+                    )
+                )
+        return out
+
+    def collection_binding(
+        self, s: JScreen, c: JControl, prop: JProperty, imports: set[str]
+    ) -> list[str]:
+        """Items, selection, columns and row template of a combo, list or table."""
+        p = self.p
+        n = c.java_name
+        upper = javamodel.upper_first(n)
+        selection = f"viewModel.{javamodel.selection_name(n)}Property()"
+        lines = [f"{n}.setItems(viewModel.get{upper}());"]
+        if c.role is Role.COMBO:
+            lines.append(f"{n}.valueProperty().bindBidirectional({selection});")
+            return lines
+        imports.add(f"{p.frontend}.ViewSupport")
+        lines.append(f"ViewSupport.bindSelection({n}.getSelectionModel(), {selection});")
+        spec = prop.field
+        collection = spec.collection
+        if collection is None:
+            return lines
+        item = prop.value_type
+        imports.update(item.imports)
+
+        getters = {f.name: f.getter for t in self.p.types if t.name == item.text for f in t.fields}
+
+        def value(column: ir.Column, row: str) -> str:
+            if not column.field:
+                return row
+            return (
+                f"{row}.{getters.get(column.field, 'get' + javamodel.upper_first(column.field))}()"
+            )
+
+        if c.role is Role.TABLE:
+            lines.append(f"ViewSupport.fitColumns({n});")
+            for column in collection.columns or (ir.Column("", "", c.node.id),):
+                fx_id = javamodel.column_field(n, column)
+                lines.append(
+                    f"{fx_id}.setCellValueFactory(ViewSupport.cell(row -> {value(column, 'row')}));"
+                )
+        elif collection.template_id is not None and collection.columns:
+            cell = fxml.cell_fxml_name(s, n)
+            lines.append(
+                f"ViewSupport.rowCells({n}, {s.name}ViewBase.class.getResource("
+                f"{java_string(cell)}), resources, (row, item) -> {{"
+            )
+            for column in collection.columns:
+                lines.append(
+                    f"    ViewSupport.setText(row.get({java_string(fxml.cell_id(column))}), "
+                    f"{value(column, 'item')});"
+                )
+            lines.append("});")
+        return lines
 
     def label_binding(
         self, node: ir.Node, n: str, prop: JProperty | None, imports: set[str]
@@ -539,6 +691,34 @@ class _Generator:
         args = ", ".join(self.sample(f.type, f.name, imports, depth + 1) for f in cls.fields)
         return f"new {cls.name}({args})"
 
+    def sample_rows(self, spec: ir.FieldSpec, list_type: JType, imports: set[str]) -> str:
+        """The rows a mock load answers for a collection: the design's sample rows, or three
+        made-up ones when the design shows none (ADR-014)."""
+        collection = spec.collection
+        imports.update(list_type.imports)
+        item_text = list_type.text[len("List<") : -1] if list_type.text.startswith("List<") else ""
+        cls = self.types.get(item_text)
+        columns = collection.columns if collection else ()
+        rows = list(collection.samples) if collection and collection.samples else []
+        if not rows:
+            fields = [c.field for c in columns] or [""]
+            rows = [tuple(f"{f or spec.java_name} {i}" for f in fields) for i in (1, 2, 3)]
+        values = []
+        for row in rows:
+            if cls is None:
+                values.append(java_string(row[0] if row else ""))
+                continue
+            by_field = {c.field: v for c, v in zip(columns, row, strict=False)}
+            args = [
+                _literal(by_field[f.name], f.type, imports)
+                if f.name in by_field
+                else self.sample(f.type, f.name, imports)
+                for f in cls.fields
+            ]
+            values.append(f"new {cls.name}({', '.join(args)})")
+        imports.add("java.util.Arrays")
+        return "Arrays.asList(\n                " + ",\n                ".join(values) + ")"
+
     def mock(self) -> None:
         p = self.p
         self.add(_java_path(p.mock, "MockSupport", "mock-backend"), "mock/MockSupport.java.j2")
@@ -580,7 +760,17 @@ class _Generator:
             imports.update(
                 {"java.util.concurrent.CompletionStage", f"{s.contract_package}.{s.load.name}"}
             )
-            samples = ", ".join(self.sample(f.type, f.name, imports) for f in s.load.fields)
+            sources = {
+                spec.collection.source: spec
+                for spec in s.screen.fields
+                if spec.collection is not None and spec.collection.source
+            }
+            samples = ", ".join(
+                self.sample_rows(sources[f.name], f.type, imports)
+                if f.name in sources
+                else self.sample(f.type, f.name, imports)
+                for f in s.load.fields
+            )
             load_answer = f"new {s.load.name}({samples})"
         states = []
         enum_toggles: dict[str, str] = {}

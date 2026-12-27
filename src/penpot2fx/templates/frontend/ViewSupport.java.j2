@@ -1,17 +1,36 @@
 // {{ note }}
 package {{ p.frontend }};
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.ResourceBundle;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import javafx.beans.binding.Bindings;
 import javafx.beans.binding.ObjectBinding;
+import javafx.beans.property.Property;
+import javafx.beans.property.ReadOnlyObjectWrapper;
 import javafx.beans.value.ChangeListener;
 import javafx.beans.value.ObservableValue;
 import javafx.css.PseudoClass;
+import javafx.fxml.FXMLLoader;
 import javafx.geometry.Insets;
+import javafx.geometry.Orientation;
 import javafx.scene.Node;
 import javafx.scene.control.Labeled;
+import javafx.scene.control.ListCell;
+import javafx.scene.control.ListView;
+import javafx.scene.control.ScrollBar;
+import javafx.scene.control.SelectionModel;
+import javafx.scene.control.TableColumn;
+import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.Toggle;
 import javafx.scene.control.ToggleGroup;
@@ -80,6 +99,140 @@ public final class ViewSupport {
             }
         }
         group.selectToggle(null);
+    }
+
+    // -- lists and tables -------------------------------------------------------------------
+
+    /**
+     * Draws every item of {@code list} like the designed row in {@code template}: each cell
+     * loads it once and {@code fill} puts the item's values into the nodes it names by fx:id.
+     */
+    public static <T> void rowCells(ListView<T> list, URL template, ResourceBundle resources,
+            BiConsumer<Map<String, Object>, T> fill) {
+        list.setCellFactory(view -> new ListCell<T>() {
+            private Region row;
+            private Map<String, Object> nodes;
+
+            @Override
+            protected void updateItem(T item, boolean empty) {
+                super.updateItem(item, empty);
+                setText(null);
+                if (empty || item == null) {
+                    setGraphic(null);
+                    return;
+                }
+                if (row == null) {
+                    FXMLLoader loader = new FXMLLoader(template, resources);
+                    try {
+                        row = loader.load();
+                    } catch (IOException e) {
+                        throw new UncheckedIOException("row template " + template, e);
+                    }
+                    nodes = loader.getNamespace();
+                    // the row is as wide as the list's cell; designed width until laid out
+                    double designed = row.getPrefWidth();
+                    row.prefWidthProperty().bind(Bindings.createDoubleBinding(
+                            () -> getWidth() > 0
+                                    ? Math.max(0, getWidth() - snappedLeftInset() - snappedRightInset())
+                                    : designed,
+                            widthProperty(), paddingProperty()));
+                }
+                fill.accept(nodes, item);
+                setGraphic(row);
+            }
+        });
+    }
+
+    /**
+     * Spreads the columns of {@code table} over its width in the proportions of their
+     * designed widths (their prefWidth from the FXML), beside the vertical scroll bar.
+     */
+    public static void fitColumns(TableView<?> table) {
+        List<TableColumn<?, ?>> columns = new ArrayList<>(table.getColumns());
+        double[] designed = new double[columns.size()];
+        double total = 0;
+        for (int i = 0; i < designed.length; i++) {
+            designed[i] = columns.get(i).getPrefWidth();
+            total += designed[i];
+        }
+        double sum = total;
+        Runnable fit = () -> {
+            double available = table.getWidth() - table.snappedLeftInset() - table.snappedRightInset();
+            for (Node node : table.lookupAll(".scroll-bar")) {
+                if (node instanceof ScrollBar && ((ScrollBar) node).getOrientation() == Orientation.VERTICAL
+                        && node.isVisible()) {
+                    available -= ((ScrollBar) node).getWidth();
+                }
+            }
+            if (available <= 0 || sum <= 0) {
+                return;
+            }
+            double used = 0;
+            for (int i = 0; i < designed.length; i++) {
+                // whole pixels: snapped fractional widths could add up to more than the view
+                double width = Math.floor(i == designed.length - 1 ? available - used : available * designed[i] / sum);
+                // only real changes: setting a width lays the table out again
+                if (Math.abs(columns.get(i).getPrefWidth() - width) > 0.25) {
+                    columns.get(i).setPrefWidth(width);
+                }
+                used += width;
+            }
+        };
+        // after every layout pass: the width and the vertical scroll bar are known then
+        table.needsLayoutProperty().addListener((observable, before, now) -> {
+            if (!now) {
+                fit.run();
+            }
+        });
+    }
+
+    /** Puts {@code value} into a text node of a row template (Label, Text or TextFlow). */
+    public static void setText(Object node, Object value) {
+        String text = value == null ? "" : value.toString();
+        if (node instanceof Labeled) {
+            ((Labeled) node).setText(text);
+        } else if (node instanceof Text) {
+            ((Text) node).setText(text);
+        } else if (node instanceof TextFlow) {
+            TextFlow flow = (TextFlow) node;
+            if (!flow.getChildren().isEmpty() && flow.getChildren().get(0) instanceof Text) {
+                ((Text) flow.getChildren().get(0)).setText(text);
+                flow.getChildren().remove(1, flow.getChildren().size());
+            }
+        }
+    }
+
+    /** A table column's value: {@code getter} applied to the row (the cell shows its text). */
+    public static <S> javafx.util.Callback<TableColumn.CellDataFeatures<S, Object>, ObservableValue<Object>> cell(
+            Function<S, ?> getter) {
+        return features -> new ReadOnlyObjectWrapper<>(
+                features.getValue() == null ? null : getter.apply(features.getValue()));
+    }
+
+    /** Keeps the selected item of a list, table or combo and a ViewModel property in step. */
+    public static <T> void bindSelection(SelectionModel<T> selection, Property<T> property) {
+        boolean[] updating = new boolean[1];
+        selection.selectedItemProperty().addListener((observable, before, now) -> {
+            if (!updating[0]) {
+                updating[0] = true;
+                property.setValue(now);
+                updating[0] = false;
+            }
+        });
+        property.addListener((observable, before, now) -> {
+            if (!updating[0]) {
+                updating[0] = true;
+                if (now == null) {
+                    selection.clearSelection();
+                } else {
+                    selection.select(now);
+                }
+                updating[0] = false;
+            }
+        });
+        if (property.getValue() != null) {
+            selection.select(property.getValue());
+        }
     }
 
     public static ObjectBinding<Image> image(ObservableValue<URI> uri) {

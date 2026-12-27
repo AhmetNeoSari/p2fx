@@ -1,0 +1,145 @@
+// Test program (not generated): Stage 9 data in the generated application.
+// Usage: DataCheck <snapshot.png>   (design: tests/penpot_factory.build_data)
+// Opens the Orders screen with the mock backend, waits for the load and prints:
+//   LOADING <true|false>                 whether the load is still running
+//   TABLE <rows> | <column titles>       ROW <cells of one row, | between>
+//   LIST <items> | <texts of each drawn row, / between rows>
+//   COMBO <id> <items, | between> = <selected>
+//   PLACEHOLDER <id> <text>              what an empty / loading / failed list shows
+//   REQUEST <selected mode> <selected city>   after choosing in the combos
+import com.example.data.contract.Backends;
+import com.example.data.frontend.FxNavigator;
+import com.example.data.frontend.Screen;
+import com.example.data.frontend.ViewFactory;
+import com.example.data.frontend.orders.OrdersViewModel;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.List;
+import javafx.application.Platform;
+import javafx.scene.Node;
+import javafx.scene.Parent;
+import javafx.scene.control.ComboBox;
+import javafx.scene.control.Label;
+import javafx.scene.control.ListCell;
+import javafx.scene.control.ListView;
+import javafx.scene.control.TableColumn;
+import javafx.scene.control.TableView;
+import javafx.stage.Stage;
+
+public final class DataCheck {
+    private static FxNavigator nav;
+    private static Parent root;
+
+    private DataCheck() {
+    }
+
+    public static void main(String[] args) throws Exception {
+        try {
+            run(args[0]);
+        } catch (Throwable e) {
+            e.printStackTrace();
+            System.exit(1);
+        }
+        System.exit(0);
+    }
+
+    private static void run(String snapshot) throws Exception {
+        Fx.start();
+        Stage stage = Fx.call(Stage::new);
+        root = Fx.call(() -> {
+            nav = new FxNavigator(stage, url -> { });
+            nav.attach(new ViewFactory(Backends.fromSystemProperty(), nav, Platform::runLater));
+            nav.start(Screen.ORDERS);
+            stage.getScene().getRoot().applyCss();
+            stage.getScene().getRoot().layout();
+            return stage.getScene().getRoot();
+        });
+        OrdersViewModel vm = Fx.call(() -> (OrdersViewModel) nav.view(Screen.ORDERS).viewModel());
+        System.out.println("LOADING " + Fx.call(() -> vm.loadRunningProperty().get()));
+        Fx.await("load", 5000, () -> !vm.loadRunningProperty().get());
+        settle();
+        table();
+        list();
+        combo("mode");
+        combo("city");
+        Fx.snapshot(root, Paths.get(snapshot));
+        Fx.run(() -> {
+            @SuppressWarnings("unchecked")
+            ComboBox<String> mode = (ComboBox<String>) root.lookup("#mode");
+            mode.getSelectionModel().select("Manuel");
+            @SuppressWarnings("unchecked")
+            ComboBox<String> city = (ComboBox<String>) root.lookup("#city");
+            city.getSelectionModel().select(0);
+        });
+        System.out.println("REQUEST " + Fx.call(() -> vm.modeSelectionProperty().get() + " "
+                + vm.citySelectionProperty().get()));
+        // the view model's selection drives the table
+        Fx.run(() -> vm.ordersSelectionProperty().set(vm.getOrders().get(1)));
+        System.out.println("SELECTED " + Fx.call(() -> ((TableView<?>) root.lookup("#orders"))
+                .getSelectionModel().getSelectedIndex()));
+    }
+
+    private static void settle() throws Exception {
+        Fx.run(() -> {
+            for (int i = 0; i < 3; i++) {
+                root.applyCss();
+                root.layout();
+            }
+        });
+    }
+
+    private static void table() throws Exception {
+        List<String> lines = Fx.call(() -> {
+            TableView<?> table = (TableView<?>) root.lookup("#orders");
+            List<String> out = new ArrayList<>();
+            List<String> titles = new ArrayList<>();
+            for (TableColumn<?, ?> column : table.getColumns()) {
+                titles.add(column.getText());
+            }
+            out.add("TABLE " + table.getItems().size() + " | " + String.join(" | ", titles));
+            for (int row = 0; row < table.getItems().size(); row++) {
+                List<String> cells = new ArrayList<>();
+                for (TableColumn<?, ?> column : table.getColumns()) {
+                    Object value = column.getCellData(row);
+                    cells.add(value == null ? "" : value.toString());
+                }
+                out.add("ROW " + String.join(" | ", cells));
+            }
+            return out;
+        });
+        lines.forEach(System.out::println);
+    }
+
+    private static void list() throws Exception {
+        String line = Fx.call(() -> {
+            ListView<?> list = (ListView<?>) root.lookup("#alerts");
+            List<String> rows = new ArrayList<>();
+            for (Node cell : list.lookupAll(".list-cell")) {
+                ListCell<?> listCell = (ListCell<?>) cell;
+                if (listCell.isEmpty() || listCell.getGraphic() == null) {
+                    continue;
+                }
+                List<String> texts = new ArrayList<>();
+                for (Node label : listCell.getGraphic().lookupAll(".label")) {
+                    texts.add(((Label) label).getText());
+                }
+                rows.add(listCell.getIndex() + ":" + String.join(",", texts));
+            }
+            rows.sort(null);
+            return "LIST " + list.getItems().size() + " | " + String.join(" / ", rows);
+        });
+        System.out.println(line);
+    }
+
+    private static void combo(String id) throws Exception {
+        String line = Fx.call(() -> {
+            ComboBox<?> combo = (ComboBox<?>) root.lookup("#" + id);
+            List<String> items = new ArrayList<>();
+            for (Object item : combo.getItems()) {
+                items.add(String.valueOf(item));
+            }
+            return "COMBO " + id + " " + String.join("|", items) + " = " + combo.getValue();
+        });
+        System.out.println(line);
+    }
+}

@@ -51,9 +51,11 @@ RESERVED_VM_MEMBERS: Final = frozenset(
         "wait",
         "clone",
         "finalize",
+        "rows",
+        "fill",
     }
 )
-RESERVED_VIEW_MEMBERS: Final = frozenset({"viewModel", "initialize", "onViewReady"})
+RESERVED_VIEW_MEMBERS: Final = frozenset({"viewModel", "initialize", "onViewReady", "resources"})
 
 CONTROL_CLASSES: Final[dict[Role, str]] = {
     Role.BUTTON: "Button",
@@ -125,6 +127,16 @@ _PRIMITIVE_PROPERTY: Final = {
 def anchor_class(node_id: str) -> str:
     """Style class of a node that an overlay is placed against (FXML and ViewModel agree)."""
     return "p2fx-anchor-" + hashlib.sha256(node_id.encode("utf-8")).hexdigest()[:12]
+
+
+def selection_name(collection: str) -> str:
+    """ViewModel property of the selected item of a combo, list or table."""
+    return f"{collection}Selection"
+
+
+def column_field(collection: str, column: ir.Column) -> str:
+    """fx:id of a table column."""
+    return f"{collection}{upper_first(column.field) or 'Item'}Column"
 
 
 def overlay_expression(overlay: ir.OverlayPlacement) -> str:
@@ -243,6 +255,7 @@ class JProperty:
     stream: bool = False
     listener_method: str | None = None
     max_rate: int = 30
+    selection_of: str | None = None  # the selected item of this collection property
 
     @property
     def accessor(self) -> str:
@@ -342,6 +355,8 @@ class JScreen:
     controls: list[JControl] = field(default_factory=list)
     load: JDataClass | None = None
     radio_groups: dict[str, list[JControl]] = field(default_factory=dict)
+    # collection property -> getter of the load response that fills it
+    load_fills: list[tuple[str, str]] = field(default_factory=list)
 
     @property
     def view_model(self) -> str:
@@ -496,6 +511,11 @@ class _Builder:
                 screen.load,
                 f"Answer of {js.api}.load().",
             )
+            getters = {f.name: f.getter for f in js.load.fields}
+            for spec in screen.fields:
+                source = spec.collection.source if spec.collection else None
+                if source in getters:
+                    js.load_fills.append((spec.java_name, getters[source]))
         self._check_screen(js)
         return js
 
@@ -510,6 +530,8 @@ class _Builder:
                 continue
             if spec.kind is ir.FieldKind.COLLECTION:
                 item = self.jtype(spec.type or JavaType("String"))
+                fixed = spec.collection.samples if spec.collection and spec.collection.fixed else ()
+                items = ", ".join(java_string(s[0]) for s in fixed)
                 js.properties.append(
                     JProperty(
                         spec.java_name,
@@ -517,8 +539,21 @@ class _Builder:
                         f"ObservableList<{item.boxed}>",
                         "ObservableList",
                         item,
-                        "FXCollections.observableArrayList()",
+                        f"FXCollections.observableArrayList({items})",
                         collection=True,
+                    )
+                )
+                js.properties.append(
+                    JProperty(
+                        selection_name(spec.java_name),
+                        spec,
+                        f"ObjectProperty<{item.boxed}>",
+                        "SimpleObjectProperty<>",
+                        item,
+                        java_string(spec.collection.selected)
+                        if spec.collection and spec.collection.selected
+                        else "null",
+                        selection_of=spec.java_name,
                     )
                 )
                 continue
@@ -569,8 +604,17 @@ class _Builder:
 
     def _controls(self, js: JScreen) -> None:
         clickable = {node_id for a in js.screen.actions for node_id in a.node_ids}
+        # a list's or table's rows are drawn from the design, not controls of the screen
+        in_rows = {
+            inner.id
+            for node in js.screen.root.walk()
+            if node.role in (Role.LIST, Role.TABLE)
+            for inner in node.walk()[1:]
+        }
         for node in js.screen.root.walk():
             if node is js.screen.root or node.role is None or node.java_name is None:
+                continue
+            if node.id in in_rows:
                 continue
             role = node.role
             control_class = CONTROL_CLASSES.get(role, "")
@@ -660,6 +704,8 @@ class _Builder:
         prop = js.property(field_.name)
         if prop is None:  # analyzer guarantees request fields are screen inputs
             raise GenerationError(f"{js.name}: request field {field_.name} has no property")
+        if prop.collection:  # a combo: its selected item
+            return JRequestArg(field_.name, field_.type, f"{selection_name(field_.name)}.get()")
         return JRequestArg(field_.name, field_.type, f"{field_.name}.get()")
 
     def _goto(self, constant: str) -> str:

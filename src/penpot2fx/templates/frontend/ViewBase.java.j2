@@ -12,6 +12,15 @@ public abstract class {{ s.name }}ViewBase {
     @FXML
     protected {{ c.control_class }}{{ c.generic }} {{ c.java_name }};
 {% endfor %}
+{% for declared, name in columns %}
+    @FXML
+    protected {{ declared }} {{ name }};
+{% endfor %}
+{% if resources %}
+    /** The messages the FXML was loaded with; row templates use them too. */
+    @FXML
+    protected ResourceBundle resources;
+{% endif %}
 
     protected {{ s.name }}ViewBase({{ s.view_model }} viewModel) {
         this.viewModel = Objects.requireNonNull(viewModel, "viewModel");
