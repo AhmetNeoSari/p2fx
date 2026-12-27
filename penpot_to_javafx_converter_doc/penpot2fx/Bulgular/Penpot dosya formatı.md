@@ -49,3 +49,14 @@ Birim dönüşümlü şekillerde compact düzen `points`'i yazmaz ve okurken `se
 - `sales-dashboard-example-template` dosyasında "Dashboard light mode" ve "Dashboard dark mode" sayfaları aynı şekil kimliklerini taşıyor (sayfa çoğaltılınca Penpot kimlikleri korur).
 - Kimlik yalnızca `(sayfa, şekil)` çifti olarak benzersizdir. Analyzer atamaları ve lock dosyası bu çifte göre tutulur (Stage 3'te düzeltildi; önceki hâlde iki sayfadaki ekran aynı ada düşüyordu).
 
+## Stil (Stage 6)
+- **Döndürülmüş path içeriği zaten döndürülmüş saklanıyor.** `content` noktaları mutlak koordinatta ve dönüşüm uygulanmış. `selrect` dönmemiş kutu, `rotation` ve `transform` ayrıca duruyor. Çizerken `rotation` yeniden uygulanmamalı; görünen kutu `points` köşelerinin sınır kutusu. Satış panosundaki gösterge oku (126°) bununla doğrulandı.
+- **Grubun `fills` alanı çizilmiyor.** Satış panosunda 232 grubun dolgusu var (çoğu `#000000`). Penpot bunları düzenleyici için tutuyor, grubu boyamıyor. Çizilince avatarlar siyah çıkıyordu.
+- **SVG'den gelen path'ler** `svgAttrs` taşıyor: `fillRule: evenodd` (satış panosunda 436 path), `strokeLinecap`, `strokeLinejoin`. Simgelerin delikleri evenodd'a bağlı.
+- **Çizgi uçları** `strokeCapStart` / `strokeCapEnd`: örneklerde `round` (18), `line-arrow` (9). Penpot'un ok işaretçisi çizgi kalınlığı biriminde.
+- **Boolean şekiller:** `boolType` union / difference / intersection / exclude. Prototype örneğinde 7 union'ın `content`'i hesaplanmış; satış panosunda 25 boolean'ın `content`'i yok, sonuç alt şekillerden çıkarılmalı.
+- **Maske:** `maskedGroup: true`, ilk alt şekil (çizim sırasında en altta) maske. Satış panosunda 33 maske (29 daire: avatarlar).
+- **Görsel dolgu:** `fillImage.id`, dosyanın `media` kaydını gösteriyor. Kaydın `mediaId` alanı depolama nesnesi (asıl dosya), `thumbnailId` küçültülmüş hâli; ikisi aynı biçimde. Örneklerde PNG, JPEG ve **WebP**.
+- **Metin parçaları** `fontFamily`, metin olarak `fontWeight` ("600"), `fontStyle`, metin olarak `lineHeight` ("1.2") ve `textTransform` taşıyor. Satış panosundaki büyük sayılar Karla 600.
+- **Board resimleri** (`thumbnails`) `frame/<sayfa>/<board>` anahtarıyla, `mediaId` depolama nesnesine gidiyor. Satış panosunda 259 kayıt; Prototype'ta her ekranın resmi yok.
+

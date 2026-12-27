@@ -13,7 +13,7 @@ Kaynak: `SPEC.md` Bölüm 10.2. Her aşama çalışan bir şey bırakır; kabul 
 - [x] [[Stage 03 - İnce Dilim]]: `mvn` ile derlenir, açılır, buton mock'u çağırır. `backend` içine JavaFX import'u derlenmez.
 - [x] [[Stage 04 - Yeniden Üretim]]: SPEC Bölüm 6'daki her durumun testi var
 - [x] [[Stage 05 - Yerleşim]]: Örnekler üç pencere boyutunda beklenen konumda
-- [ ] [[Stage 06 - Stil]]: CSS uyarısı sıfır. Görsel fark eşiğin altında.
+- [x] [[Stage 06 - Stil]]: CSS uyarısı sıfır. Görsel fark eşiğin altında.
 - [ ] [[Stage 07 - Kontroller]]: Klavyeyle gezilebilir. Bütün durumlar görünür.
 - [ ] [[Stage 08 - Gezinme]]: Prototip bağları uygulamada çalışır
 - [ ] [[Stage 09 - Veri]]: Mock tabloyu doldurur. Backend olmadan her durum gösterilebilir.

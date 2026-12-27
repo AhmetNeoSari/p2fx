@@ -22,3 +22,11 @@ durum: aktif
 - Satış panosu örneği gerçek tasarım denemesi olarak üretildi, derlendi, açıldı. Penpot şekil kimliklerinin sayfa içinde benzersiz olduğu bu sırada ortaya çıktı → [[Penpot dosya formatı]].
 - Kullanıcı "devam" dedi. [[Stage 04 - Yeniden Üretim]] bitti (`stage-4`): adlandırma sabitleme ve `--accept-renames`, yaml takma adları, kaybolan adların `dosya:satır` raporu, silinen öğe/ekran, sahipsiz dosyalar, `p2fx diff`. SPEC 6’nın her durumu testli; 231 test. Kararlar → [[ADR-009 Yeniden üretim ve yeniden adlandırma]].
 - Kullanıcı "devam" dedi. [[Stage 05 - Yerleşim]] bitti (`stage-5`): flex dağılımları, align-self, grid yüzde ve hücre hizası, `ConstraintPane`, kırpma, ScrollPane. Satış panosunda sapma %94'ten metin dışı %3,5'e indi; kalanı yazı tipi. Lab tasarımı üç pencere boyutunda testli; 242 test. Kararlar → [[ADR-010 Yerleşim eşlemesi]], ölçümler → [[Penpot yerleşim davranışı]].
+- Kullanıcı "devam" dedi. [[Stage 06 - Stil]] bitti (`stage-6`):
+  - yazı tipi dosyaları okunup gömülüyor; Penpot satır yüksekliği kuralı uygulanıyor;
+  - TextFlow, görsel dolgu, hesaplanan boolean şekiller, maske, path ayrıntıları, efekt zinciri;
+  - CSS uyarısı testte hata; board resmiyle piksel karşılaştırması.
+
+  Satış panosunda piksel farkı %1,5, eşik %3. 263 test. Kararlar → [[ADR-011 Stil eşlemesi]], öğrenilenler → [[JavaFX stil davranışı]].
+- WebP görseller JavaFX'te açılmıyor; çözüm için kullanıcıya soru → [[Kullanıcıdan Beklenenler]] #8.
+
