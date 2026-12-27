@@ -189,3 +189,25 @@ def test_control_panel_live_state(
     assert "OK live" in out
     out = _run(jdk, cp, "ControlPanelCheck", "fail", props=("-Dapp.mock.fail=requestValve",))
     assert "Mock failure: ControlPanel.requestValve" in out
+
+
+def test_accepted_rename_breaks_only_the_reported_line(
+    tmp_path_factory: pytest.TempPathFactory, jdk: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """SPEC 6: the user's @Override fails to compile where the report says; fixing it builds."""
+    tmp = tmp_path_factory.mktemp("rename")
+    project, _ = _build(tmp, jdk, "login", build_login().write_v1(tmp / "v1.penpot"), LOGIN_YAML)
+    renamed = build_login(login_id="signIn").write_v1(tmp / "v2.penpot")
+    capsys.readouterr()
+    assert main(["generate", str(renamed), "--out", str(project), "--accept-renames"]) == 0
+    printed = capsys.readouterr().out
+    vm = next(project.rglob("LoginViewModel.java"))
+    relative = vm.relative_to(project).as_posix()
+    line = next(n for n, text in enumerate(CAN_LOGIN.splitlines(), 1) if "canLogin()" in text)
+    assert f"{relative}:{line}: canLogin → canSignIn" in printed
+    result = _mvn(jdk, project, "package")
+    assert result.returncode != 0
+    assert f"LoginViewModel.java:[{line - 1},5] method does not override" in result.stdout
+    vm.write_text(CAN_LOGIN.replace("canLogin()", "canSignIn()"), encoding="utf-8")
+    result = _mvn(jdk, project, "package")
+    assert result.returncode == 0, result.stdout + result.stderr

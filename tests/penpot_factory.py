@@ -493,6 +493,15 @@ class DesignBuilder:
             parent_shape["shapes"].append(sid)
         return sid
 
+    def remove(self, page: PageSpec, sid: str) -> None:
+        """Deletes a shape and its children; ids are not reused (new_id keeps counting)."""
+        shape = page.shapes.pop(sid)
+        for child in list(shape.get("shapes") or []):
+            self.remove(page, child)
+        parent = page.shapes.get(shape["parentId"])
+        if parent is not None and sid in parent.get("shapes", []):
+            parent["shapes"].remove(sid)
+
     def add_object(self, data: bytes, content_type: str, ext: str) -> str:
         oid = self.new_id()
         meta = {
@@ -941,15 +950,26 @@ def _flex(direction: str, gap: float, pad: float = 0, **extra: Any) -> dict[str,
     }
 
 
-def build_login(builder: DesignBuilder | None = None, *, forgot: bool = False) -> DesignBuilder:
-    """SPEC Ek B: the Stage 3 input; `forgot` adds button:forgotPassword (Ek B step 5)."""
+def build_login(
+    builder: DesignBuilder | None = None,
+    *,
+    forgot: bool = False,
+    login_id: str = "login",
+    screen_id: str = "Login",
+    dashboard: bool = True,
+) -> DesignBuilder:
+    """SPEC Ek B: the Stage 3 input.
+
+    `forgot` adds button:forgotPassword (Ek B step 5); `login_id` / `screen_id` rename layers
+    and `dashboard=False` deletes the Dashboard screen (SPEC 6). Shape ids stay the same.
+    """
     b = builder or DesignBuilder()
     f = b.file("Login example")
     page = b.page(f, "Screens")
     login = b.add(
         page,
         "frame",
-        "screen:Login",
+        f"screen:{screen_id}",
         x=0,
         y=0,
         w=400,
@@ -1010,7 +1030,7 @@ def build_login(builder: DesignBuilder | None = None, *, forgot: bool = False) -
     button = b.add(
         page,
         "frame",
-        "button:login",
+        f"button:{login_id}",
         form,
         x=24,
         y=170,
@@ -1033,6 +1053,21 @@ def build_login(builder: DesignBuilder | None = None, *, forgot: bool = False) -
         h=20,
         content=text_content("Giriş yap"),
     )
+    b.add(
+        page,
+        "text",
+        "label:errorMessage",
+        form,
+        x=24,
+        y=222,
+        w=352,
+        h=20,
+        content=text_content(" "),
+    )
+    board = b.add(page, "frame", "screen:Dashboard", x=500, y=0, w=800, h=600, fills=WHITE)
+    if not dashboard:
+        b.remove(page, board)
+    # added last so that existing shapes keep their ids, as in Penpot
     if forgot:
         link = b.add(page, "frame", "button:forgotPassword", form, x=24, y=246, w=200, h=24)
         b.add(
@@ -1046,18 +1081,6 @@ def build_login(builder: DesignBuilder | None = None, *, forgot: bool = False) -
             h=20,
             content=text_content("Parolamı unuttum"),
         )
-    b.add(
-        page,
-        "text",
-        "label:errorMessage",
-        form,
-        x=24,
-        y=222,
-        w=352,
-        h=20,
-        content=text_content(" "),
-    )
-    b.add(page, "frame", "screen:Dashboard", x=500, y=0, w=800, h=600, fills=WHITE)
     return b
 
 

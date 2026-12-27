@@ -129,3 +129,11 @@ def test_corrupt_lock_is_reported(tmp_path: Path) -> None:
     (out / writer.LOCK).write_text("{not json")
     with pytest.raises(writer.WriteError, match="okunamadı"):
         writer.plan(out, _files(), {})
+
+
+def test_nothing_changed_touches_nothing(tmp_path: Path) -> None:
+    out = tmp_path / "proj"
+    _write(out, _files())
+    stamps = {p: p.stat().st_mtime_ns for p in out.rglob("*") if p.is_file()}
+    _write(out, _files())
+    assert {p: p.stat().st_mtime_ns for p in out.rglob("*") if p.is_file()} == stamps

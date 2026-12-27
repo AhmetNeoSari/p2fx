@@ -3,19 +3,22 @@
 from __future__ import annotations
 
 import argparse
+import difflib
 import sys
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
 
 from penpot2fx import __version__, lint, writer
 from penpot2fx.analyzer import analyze, render_screen_summary
 from penpot2fx.config import ConfigError, ConfigFile, load_config
-from penpot2fx.diagnostics import Diagnostics, Severity
+from penpot2fx.diagnostics import Diagnostic, Diagnostics, Severity
 from penpot2fx.errors import ExitCode, NotImplementedYetError, P2fxError
 from penpot2fx.generators import GenerationError, OutputFile, Owner, build_project
 from penpot2fx.inspect import render_inspect
 from penpot2fx.reader import read_package
+from penpot2fx.regen import Regeneration, aliases_from_lock, compare, pins_from_lock
 from penpot2fx.rules import render_rules
 from penpot2fx.sample_config import render_sample_config
 
@@ -86,12 +89,30 @@ def _lint(args: argparse.Namespace) -> int:
     return lint.exit_code(items, strict=args.strict)
 
 
-def _generate(args: argparse.Namespace) -> int:
+@dataclass
+class _Prepared:
+    out: Path
+    plan: writer.WritePlan
+    findings: list[Diagnostic]
+    regeneration: Regeneration
+    screens: list[str]
+
+
+def _prepare(args: argparse.Namespace) -> _Prepared | int:
+    """Shared by generate and diff: everything up to the write plan, nothing written."""
     out: Path = args.out
     config_path = out / "p2fx.yaml"
     config = load_config(config_path)
+    lock = writer.read_lock(out) if out.is_dir() else None
     package = read_package(args.design)
-    analysis = analyze(package, config, args.file)
+    analysis = analyze(
+        package,
+        config,
+        args.file,
+        pins=pins_from_lock(lock),
+        accept_renames=args.accept_renames,
+        aliases=aliases_from_lock(lock),
+    )
     findings = lint.collect(analysis, package.diagnostics)
     errors = [d for d in findings if d.severity is Severity.ERROR]
     if errors:
@@ -104,31 +125,106 @@ def _generate(args: argparse.Namespace) -> int:
         return int(ExitCode.USER_ERROR)
     names = Diagnostics()
     try:
-        generated = build_project(analysis.design, names, findings, analysis.penpot_file.name)
+        generated = build_project(analysis.design, names)
     except GenerationError:
         for item in names:
             print(item.render(), file=sys.stderr)
         print("p2fx: Java adları çakışıyor; hiçbir şey yazılmadı.", file=sys.stderr)
         return int(ExitCode.USER_ERROR)
-    files = list(generated.files)
+    regeneration = compare(
+        lock,
+        out,
+        ids=generated.ids,
+        names=generated.names,
+        user_files=generated.user_files,
+        renames=analysis.renames,
+        accepted=args.accept_renames,
+    )
+    files = generated.with_report(
+        findings, analysis.penpot_file.name, regeneration.render_markdown()
+    )
     if not config_path.exists():
         files.append(OutputFile("p2fx.yaml", render_sample_config(analysis.design), Owner.USER))
-    result = writer.plan(out, files, generated.ids, force=args.force)
+    extra = {
+        "names": sorted(generated.names),
+        "user_files": sorted(generated.user_files),
+        "vanished": regeneration.vanished,
+        "aliases": [f"{key}={old}" for key, old in analysis.aliases.items()],
+    }
+    result = writer.plan(out, files, generated.ids, force=args.force, extra=extra)
+    screens = [s.name for s in analysis.design.screens]
+    return _Prepared(out, result, findings, regeneration, screens)
+
+
+def _exit(prepared: _Prepared, strict: bool) -> int:
+    for item in prepared.findings:
+        if item.code == "rename-yaml":
+            print(item.render())
+    warnings = sum(1 for d in prepared.findings if d.severity is Severity.WARNING)
+    if warnings:
+        print(f"{warnings} uyarı var (ayrıntı: raporda ya da p2fx lint).")
+    return int(ExitCode.WARNINGS) if strict and warnings else int(ExitCode.OK)
+
+
+def _generate(args: argparse.Namespace) -> int:
+    prepared = _prepare(args)
+    if isinstance(prepared, int):
+        return prepared
+    result = prepared.plan
     writer.apply(result)
-    warnings = sum(1 for d in findings if d.severity is Severity.WARNING)
+    out = prepared.out
     print(
         f"{out}: {len(result.write)} dosya yazıldı, {len(result.unchanged)} değişmedi, "
         f"{len(result.delete)} silindi, {len(result.user_kept)} kullanıcı dosyasına dokunulmadı."
     )
-    screens = ", ".join(s.name for s in analysis.design.screens)
-    print(f"Ekranlar: {screens}. Rapor: {out / 'p2fx-report.md'}")
-    if warnings:
-        print(f"{warnings} uyarı var (ayrıntı: raporda ya da p2fx lint).")
-    if args.accept_renames:
-        print(
-            "Not: yeniden adlandırma takibi Stage 4'te geliyor; --accept-renames şimdilik etkisiz."
-        )
-    return int(ExitCode.WARNINGS) if args.strict and warnings else int(ExitCode.OK)
+    print(f"Ekranlar: {', '.join(prepared.screens)}. Rapor: {out / 'p2fx-report.md'}")
+    for line in prepared.regeneration.render_text():
+        print(line)
+    return _exit(prepared, args.strict)
+
+
+def _diff(args: argparse.Namespace) -> int:
+    prepared = _prepare(args)
+    if isinstance(prepared, int):
+        return prepared
+    result = prepared.plan
+    out = prepared.out
+    changes = [
+        (item.path, "+" if not (out / item.path).exists() else "~", item.owner)
+        for item in result.write
+    ]
+    changes += [(path, "-", Owner.GENERATED) for path in result.delete]
+    if not changes and not result.modified:
+        print(f"{out}: değişiklik yok.")
+    else:
+        print(f"{out}: {len(changes)} dosya değişecek (yazılmadı):")
+        for path, mark, owner in sorted(changes):
+            note = " (kullanıcı dosyası, yalnızca yoksa yazılır)" if owner is Owner.USER else ""
+            print(f"  {mark} {path}{note}")
+    if result.modified:
+        print("Elle değiştirilmiş üretilmiş dosyalar (generate duracak; --force ezer):")
+        for path in result.modified:
+            print(f"  ! {path}")
+    for line in prepared.regeneration.render_text(dry_run=True):
+        print(line)
+    if args.patch:
+        for item in sorted(result.write, key=lambda f: f.path):
+            target = out / item.path
+            before = target.read_text(encoding="utf-8", errors="replace") if target.exists() else ""
+            sys.stdout.writelines(
+                difflib.unified_diff(
+                    before.splitlines(keepends=True),
+                    item.content.splitlines(keepends=True),
+                    f"a/{item.path}",
+                    f"b/{item.path}",
+                )
+            )
+        for path in result.delete:
+            before = (out / path).read_text(encoding="utf-8", errors="replace")
+            sys.stdout.writelines(
+                difflib.unified_diff(before.splitlines(keepends=True), [], f"a/{path}", "/dev/null")
+            )
+    return _exit(prepared, args.strict)
 
 
 def _rules(_args: argparse.Namespace) -> int:
@@ -193,7 +289,14 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("diff", help="Yazmadan neyin değişeceğini göster")
     _add_design_arg(p)
     _add_out_arg(p, required=True)
-    p.set_defaults(handler=_stub("diff", 4))
+    _add_file_arg(p)
+    p.add_argument("--force", action="store_true", help="generate --force ile aynı plan")
+    p.add_argument(
+        "--accept-renames", action="store_true", help="Adlandırmalar uygulanırsa ne değişir"
+    )
+    p.add_argument("--patch", action="store_true", help="Satır satır farkı da göster")
+    p.add_argument("--strict", action="store_true", help="Uyarı varsa 2 ile çık")
+    p.set_defaults(handler=_diff)
 
     p = sub.add_parser("verify", help="Derle, testleri ve görsel karşılaştırmayı çalıştır")
     _add_out_arg(p, required=True)
