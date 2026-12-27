@@ -42,3 +42,4 @@ durum: aktif
 
   Satış ve Prototype örneklerinde overlay'ler doğru yerde. 292 test. Kararlar → [[ADR-013 Gezinme overlay ve include]].
 - Kullanıcıya bakan değişiklik: diyaloglar artık ayrı pencere değil → [[Kullanıcıdan Beklenenler]] #9.
+- Kullanıcı "ayrı pencerede açılması gereken diyaloglar var. devam" dedi. `p2fx.yaml` `window: modal | modeless` eklendi (`bae6aa0`, ADR-013 madde 8); #9 kapandı. Ardından [[Stage 09 - Veri]] başladı.

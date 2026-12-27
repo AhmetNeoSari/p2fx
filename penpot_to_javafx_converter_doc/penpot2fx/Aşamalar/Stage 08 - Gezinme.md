@@ -16,6 +16,7 @@ stage: 8
 - [x] `dialog` aynı pencerede; `include` → `fx:include` parçası, paylaşılan ViewModel
 - [x] Geçiş animasyonlarını raporla (`animation-ignored`)
 - [x] `overrides` için `Sayfa/id:<kimlik>` (kopya sayfalar)
+- [x] Ayrı pencere seçeneği: `screens: <Dialog>: { window: modal | modeless }` (kullanıcı isteği, etiketten sonra)
 
 ## Kabul ölçütleri
 Prototip bağları uygulamada çalışır
@@ -75,8 +76,20 @@ SCREEN DETAILS DIALOGS                  ← overlay içinden navigate overlay'i 
 **Açık kalanlar:**
 - Animasyonlar; hover ve gecikme olayları.
 - Overlay açıkken ekran kaydırılırsa overlay bir sonraki yerleşim geçişine kadar kaymaz.
-- Diyalogların ayrı pencere olarak açılması istenirse seçenek eklenebilir (kullanıcıya soruldu).
 
 ## İlgili commit'ler
 - `996fbd8` feat(generators): Stage 8 overlay'ler — konum, karartma, dışarı tıklama, toggle
 - `e13686e` feat(generators): Stage 8 include parçaları (fx:include)
+- `bae6aa0` feat(generators): dialog'lar için ayrı pencere seçeneği (p2fx.yaml window). Kullanıcı "ayrı pencerede açılması gereken diyaloglar var" dedi; `stage-8` etiketinden sonra geldi, etiket yerinde kaldı.
+
+**Ayrı pencere** (`tests/java/WindowCheck.java`, pencere göstermeden):
+```
+WINDOW FILTERS Filters WINDOW_MODAL owner 200x140   ← kendi penceresi, ana pencereye bağlı
+BOX apply 16.0 80.0 100.0 32.0                      ← board'daki yeri, pencerenin içinde
+HIDDEN FILTERS                                      ← apply (close-overlay) pencereyi kapattı
+WINDOW TIP Tip NONE owner 120x60 → HIDDEN TIP       ← modeless, aynı butonla toggle
+SCREEN DETAILS DIALOGS TIP                          ← ekran değişti: modal kapandı, modeless kaldı
+HIDDEN TIP                                          ← pencerenin kapatma düğmesi
+SCREEN HOME DIALOGS MENU OVERLAYS 1                 ← öteki dialog'lar ekranın üstünde
+```
+296 test (~105 sn); ruff, mypy temiz.

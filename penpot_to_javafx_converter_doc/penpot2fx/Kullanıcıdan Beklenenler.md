@@ -13,10 +13,10 @@ guncelleme: 2026-12-27
 | 5 | Tasarımların statik TTF/OTF yazı tipi dosyaları (`p2fx.yaml` yanındaki `fonts/` klasörüne). Örneklerde: Poppins, Karla (600-800, statik; Google Fonts yalnızca değişken veriyor), Work Sans, DM Sans, Trocchi. İş yerindeki tasarımların yazı tipleri ayrıca | Yazı tipi `.penpot` paketinde yok (SPEC 2.3). JavaFX değişken yazı tipinin yalnızca varsayılan ağırlığını gösteriyor | Sistem yazı tipine düşülür, raporlanır (bilgi) | açık: araç hazır |
 | 6 | Ekran referans görselleri (`reference/<Ekran>.png`) | Görsel test (SPEC 10.1) | `.penpot` içindeki board küçük resimleri tam çözünürlükte geliyor ve referans olarak kullanılacak ([[Penpot dosya formatı]]). Kullanıcı resmi yalnızca küçük resim eskiyse ya da yoksa getirir | isteğe bağlı |
 | 8 | WebP görseller için karar: (a) görselleri Penpot'ta PNG/JPEG olarak yeniden yükleyin, ya da (b) araca Pillow eklensin (yeni bağımlılık, ~4,5 MB wheel), WebP üretim sırasında PNG'ye çevrilsin | JavaFX WebP açamıyor ([[JavaFX stil davranışı]]) | Gri yer tutucu, uyarı ve ipucu | açık |
-| 9 | Diyaloglar (overlay'ler) Penpot'taki gibi aynı pencerede, ekranın üstünde açılıyor. Ayrı pencere isteyen diyalog var mı? | Stage 8'de ayrı pencereden aynı pencereye geçildi ([[ADR-013 Gezinme overlay ve include]]) | Aynı pencere; istenirse `p2fx.yaml` ile seçenek eklenir | açık: onay |
 | 7 | İş makinesinde `gtk3` kurulu mu? | JavaFX GTK 3 ister (SPEC 9.1) | `setup_offline.sh` denetleyip söyler | Stage 11'de |
 
 ## Kapananlar
+- ~~#9 Ayrı pencere isteyen diyaloglar~~ → var; `p2fx.yaml` `screens: <Dialog>: { window: modal | modeless }` eklendi ([[ADR-013 Gezinme overlay ve include]], 2026-12-27).
 - ~~ADR-005 onayı~~ → kullanıcı kararı bana bıraktı; kabul edildi (2026-12-26).
 - ~~Yüksek frekans~~ → 30 Hz / 30 FPS yeterli.
 - ~~Kurumsal Maven deposu~~ → var; `maven-repo/` taşınmayacak.

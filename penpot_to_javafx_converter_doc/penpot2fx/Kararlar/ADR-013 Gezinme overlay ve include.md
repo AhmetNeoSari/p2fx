@@ -37,8 +37,18 @@ SPEC 5.4: `navigate` → `goTo`, `prev-screen` → `back`, overlay → `openDial
    - Sonraki kullanımlar ilkinden farklıysa (`include-differs`) uyarılır; parça adı bir ekran adıyla aynıysa (`include-name`) hata verilir. `p2fx.yaml` `screens:` altında parça adı da geçer.
 7. **`overrides` anahtarı `Sayfa/id:<kimlik>`.** Penpot şekil kimlikleri yalnızca sayfa içinde benzersiz. Satış örneğinin koyu tema sayfası açık temanın kopyası ve aynı kimlikleri taşıyor, bu yüzden `id:` iki şekle uyuyordu. Belirsizlik hatası artık sayfalı anahtarı öneriyor.
 
+8. **Ayrı pencere seçeneği** (kullanıcı: "ayrı pencerede açılması gereken diyaloglar var", 2026-12-27).
+   - `p2fx.yaml`: `screens: <Dialog>: { window: modal | modeless }`. Yazılmazsa dialog ekranın üstünde açılır (1. madde).
+   - Seçim tasarımda değil `p2fx.yaml`'da, çünkü Penpot'ta "ayrı pencere" diye bir overlay ayarı yok. Yeni bir rol adı (`window:Ad`) tasarımcıya yük olurdu.
+   - Pencere ana pencereye bağlı (`initOwner`) ve board boyutunda; JavaFX onu ana pencerenin ortasına koyar, boyutu değiştirilebilir. Başlığı ekran adı.
+   - `modal`: `WINDOW_MODAL`, ana pencere kilitli. `modeless`: ikisi birlikte kullanılır.
+   - Ekran değişince overlay'ler ve modal pencereler kapanır. Modeless pencere açık kalır: bağımsız bir pencere (örneğin canlı veri izleme) ekran değişince kaybolmamalı.
+   - Pencereye giden bağın overlay konumu ve karartması kullanılmaz, bilgi olarak raporlanır (`overlay-window`). `window` bir ekranda ya da parçada hata verir.
+   - API: `Screen.window()` (`NONE`, `MODAL`, `MODELESS`), `Navigator.toggleDialog(Screen)`, `FxNavigator(stage, urlOpener, windowShower)`. `windowShower` pencereyi gösterir (varsayılan `Stage::show`); kullanıcı simge ya da konum için, testler pencere açmamak için kullanır.
+   - Kapanış kaydı navigator'da tutulur, pencerenin `hidden` olayına bağlı değil. Hiç gösterilmemiş pencerenin `hide()` çağrısı olay üretmiyor; kullanıcının kapatma düğmesi ise `onHidden` ile yakalanır.
+
 ## Sonuçlar
 - Gezinme test tasarımında bağ türlerinin hepsi çalışan uygulamada sürülüp ölçüldü: navigate, back, açma, toggle, kapatma, URL; manual, center ve top-right konumları; karartma; dışarı tıklama; Tab'ın overlay'de kalması.
 - Satış örneğinde bildirim paneli 1800'lük ekranın sağ kenarına (x = 1359), genişletilmiş menü kenar çubuğunun üstüne oturuyor. Prototype örneğinde filtre overlay'i butonun ortasına göre açılıyor.
-- Kullanıcıya bakan değişiklik: diyaloglar ayrı pencere değil. Ayrı pencere istenirse ileride `p2fx.yaml` ile seçilebilir yapılabilir.
+- Kullanıcıya bakan değişiklik: diyaloglar varsayılan olarak ayrı pencere değil; ayrı pencere `p2fx.yaml` `window:` ile seçilir (8. madde). `tests/java/WindowCheck.java` pencere göstermeden sürer: başlık, modallık, sahip, boyut, pencere içindeki yerleşim, toggle, kapatma düğmesi, ekran değişiminde modal/modeless farkı.
 - Açık: animasyonlar, hover/delay olayları, overlay açıkken ekran kaydırılırsa overlay kaymaz (bir sonraki yerleşim geçişine kadar).
