@@ -24,11 +24,59 @@ def _grouped(items: list[Diagnostic], shown: int = 3) -> list[str]:
         places = "; ".join(d.location for d in group[:shown] if d.location)
         more = f" ve {len(group) - shown} yer daha" if len(group) > shown else ""
         hint = f" → {first.hint}" if first.hint else ""
+        where = f" Yerler: {places}{more}" if places else ""
         lines.append(
-            f"- {first.severity.value} ({first.code}, {len(group)} kez): {first.message}{hint}. "
-            f"Yerler: {places}{more}"
+            f"- {first.severity.value} ({first.code}, {len(group)} kez): {first.message}{hint}."
+            f"{where}"
         )
     return lines
+
+
+def _next_steps(project: JProject, diagnostics: list[Diagnostic]) -> list[str]:
+    """What to do first for this design, most useful first (SPEC 7)."""
+    count: dict[str, int] = {}
+    for d in diagnostics:
+        count[d.code] = count.get(d.code, 0) + 1
+    steps = []
+    roleless = count.get("interaction-without-role", 0)
+    if roleless:
+        steps.append(
+            f"- {roleless} tıklanabilir öğenin rolü yok, eylemleri çevrilmedi. Penpot'taki modele"
+            " `p2fx lint tasarim.penpot --format prompt` çıktısını verin ya da `p2fx.yaml`"
+            " `overrides` ile rol verin."
+        )
+    if count.get("no-layout"):
+        steps.append(
+            "- Bazı board'larda flex/grid yerleşim yok; pencere büyüyünce içerik yerinde kalır"
+            " (Dönüştürülemeyenler bölümü)."
+        )
+    fonts = sorted(
+        {
+            d.message.split("'")[1]
+            for d in diagnostics
+            if d.code == "font-missing" and "'" in d.message
+        }
+    )
+    if fonts:
+        steps.append(
+            f"- Yazı tipi dosyalarını `fonts/` klasörüne koyun: {', '.join(fonts)}. Yoksa metin"
+            " boyutları tasarımdan farklı çıkar."
+        )
+    screens = project.navigable
+    if screens:
+        first = screens[0]
+        steps.append(
+            f"- Ekranları tasarımla karşılaştırın: Penpot'ta board'ları PNG olarak dışa aktarıp"
+            f" `reference/` klasörüne koyun (`{first.name}.png` ya da board adıyla"
+            f" `{first.screen.board}.png`), sonra `p2fx verify --out .`. Sonuç ve fark"
+            " resimleri `verify/` içine yazılır."
+        )
+        steps.append(
+            "- Her ekranın örnek testi var:"
+            f" `frontend/src/test/java/.../{first.view_model}Test.java` (JUnit 5, JavaFX'siz)."
+            " Bir kez yazılır; değiştirin ya da silin."
+        )
+    return steps
 
 
 # Turkish locative suffix after a numeral (Stage 6'da, Stage 7'de), by its last digit
@@ -56,7 +104,8 @@ def render_report(
         "## Çalıştırma",
         "",
         "```bash",
-        "mvn -q package                                   # JDK 11 ile",
+        "mvn -q package                                   # JDK 11 ile; testler de çalışır",
+        "p2fx verify --out .                              # derle, test, ekranları karşılaştır",
         f"java -jar app/target/{a}.jar                     # sahte backend (varsayılan)",
         f"java -Dapp.mock.fail=<eylem> -jar app/target/{a}.jar   # eylemin hata vermesi",
         f"java -Dapp.mock.delay=1500 -jar app/target/{a}.jar     # yavaş backend (yükleniyor)",
@@ -131,21 +180,15 @@ def render_report(
         lines.append("Yok.")
     for (category, stage), paths in grouped.items():
         shown = "; ".join(paths[:5]) + (f" ve {len(paths) - 5} yer daha" if len(paths) > 5 else "")
-        when = (
-            "JavaFX'te birebir karşılığı yok"
-            if stage == 0
-            else f"Stage {stage}{_IN[stage % 10]} ele alınacak"
-        )
+        when = "yaklaşık çevrildi" if stage == 0 else f"Stage {stage}{_IN[stage % 10]} ele alınacak"
         lines.append(f"- {category} ({when}): {len(paths)} yer: {shown}")
     lines += _grouped(problems)
     infos = [d for d in diagnostics if d.severity is Severity.INFO]
     if infos:
         lines += ["", "## Öneriler", ""]
         lines += _grouped(infos)
+    lines += ["", "## Sıradaki işler", "", *_next_steps(project, diagnostics)]
     lines += [
-        "",
-        "## Sıradaki işler",
-        "",
         "- Davranışı elle yazılan sınıflara ekleyin: `*ViewModel.java` "
         "(kancalar: `canX`, `onXSuccess`, "
         "`onXFailure`), `*View.java` (`onViewReady`). Bu dosyalara yeniden üretimde dokunulmaz.",

@@ -265,3 +265,28 @@ def test_the_hmi_sample_verifies(
     # a screen without a reference is drawn and reported, not a warning
     report = (out / "verify/verify-report.md").read_text(encoding="utf-8")
     assert "Referans resmi olmayan ekranlar yalnızca çizildi" in report
+
+
+def test_the_report_says_what_to_do_next(tmp_path: Path) -> None:
+    out = _project(tmp_path)
+    report = (out / "p2fx-report.md").read_text(encoding="utf-8")
+    steps = report.split("## Sıradaki işler", 1)[1]
+    assert "p2fx verify --out ." in report.split("## Ekranlar", 1)[0]  # in Çalıştırma
+    assert "`reference/` klasörüne koyun (`Login.png` ya da board adıyla" in steps
+    assert "`frontend/src/test/java/.../LoginViewModelTest.java`" in steps
+    assert "rolü yok" not in steps  # nothing of the kind in this design
+
+
+@pytest.mark.slow
+def test_the_report_names_missing_fonts_and_roleless_clicks(
+    tmp_path: Path, public_sample: Callable[[str], Path]
+) -> None:
+    design = public_sample("Yeni_Dosya.penpot")
+    out = tmp_path / "hmi"
+    out.mkdir()
+    (out / "p2fx.yaml").write_text(HMI_YAML, encoding="utf-8")
+    assert main(["generate", str(design), "--out", str(out)]) == ExitCode.OK
+    steps = (out / "p2fx-report.md").read_text(encoding="utf-8").split("## Sıradaki işler", 1)[1]
+    assert "tıklanabilir öğenin rolü yok" in steps
+    assert "`fonts/` klasörüne koyun: IBM Plex Mono, IBM Plex Sans." in steps
+    assert "board adıyla `01 — Main Control Panel.png`" in steps

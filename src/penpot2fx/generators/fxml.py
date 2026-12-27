@@ -407,7 +407,7 @@ class _ScreenWriter:
                     attrs.append(("orientation", "VERTICAL"))
                 attrs += [("hgap", fmt(layout.column_gap)), ("vgap", fmt(layout.row_gap))]
                 if layout.justify_content in DISTRIBUTED:
-                    self.note(f"sarmalı flex'te '{layout.justify_content}' başa yaslandı", 5, path)
+                    self.note(f"sarmalı flex'te '{layout.justify_content}' başa yaslandı", 0, path)
             else:
                 if layout.wrap:
                     self.note("tek satıra sığan sarmalı flex sarmasız kutuya çevrildi", 0, path)
@@ -472,7 +472,7 @@ class _ScreenWriter:
             if kind == "grid" and isinstance(node.layout, ir.GridLayout):
                 cell = cells.get(child.id) or ir.GridCell((child.id,), 1, 1)
                 if child.id not in cells and not child.sizing.absolute:
-                    self.note("grid hücresi olmayan öğe ilk hücreye kondu", 5, child_path)
+                    self.note("grid hücresi olmayan öğe ilk hücreye kondu", 0, child_path)
                 child_element.attrs += [
                     ("GridPane.rowIndex", str(cell.row - 1)),
                     ("GridPane.columnIndex", str(cell.column - 1)),
@@ -652,7 +652,7 @@ class _ScreenWriter:
             free = inner - gap * (len(tracks) - 1)
             scale = inner / free if free > 0 else 1.0
             if not fixed and sum(t.value for t in tracks if t.kind == "percent") * scale > 100.01:
-                self.note("grid yüzdeleri alana sığmıyor; orantılı küçültüldü", 5, path)
+                self.note("grid yüzdeleri alana sığmıyor; orantılı küçültüldü", 0, path)
             cls = self.use(
                 "javafx.scene.layout.ColumnConstraints"
                 if size == "Width"
@@ -663,7 +663,7 @@ class _ScreenWriter:
             # only fr tracks: their weights become percentages; JavaFX has no fr unit
             weighted = all(t.kind == "flex" for t in tracks) and flex_total > 0
             if not weighted and len({t.value for t in tracks if t.kind == "flex"}) > 1:
-                self.note("grid'de farklı fr ağırlıkları eşit paylaştırıldı", 5, path)
+                self.note("grid'de farklı fr ağırlıkları eşit paylaştırıldı", 0, path)
             items = []
             for track in tracks:
                 if track.kind == "fixed":
