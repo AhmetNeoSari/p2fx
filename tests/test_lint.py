@@ -91,6 +91,10 @@ def test_rules_text_covers_ek_a_and_adr_005() -> None:
     assert "State=On" in text
     assert "label:errorMessage" in text
     assert "Rectangle 12" in text
+    # lessons of the maritime HMI sample: no screen copies or state boards, combo options
+    assert "ekran kopyası" in text
+    assert '"combo:mode {options=Otomatik|Manuel}"' in text
+    assert "Checked=true" in text
 
 
 def test_cli_lint_and_rules(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

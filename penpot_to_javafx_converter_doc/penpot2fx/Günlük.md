@@ -57,3 +57,4 @@ durum: aktif
   - rapordaki "Sıradaki işler" tasarıma göre.
 
   Satış panosu tek komutla %1,52 farkla geçiyor. 322 test. Kararlar → [[ADR-015 Doğrulama ve örnek testler]].
+- Kullanıcı HMI tasarımının eksiklerini ve gelecek tasarımlar için genel bir prompt istedi. `p2fx rules` metni genişletildi (28 madde): ekran kopyası ve durum board'u yasağı, include, combo `{options}`, `Checked` varyantı, tablo/liste çizimi, yerleşim, gezinme, desteklenmeyen stiller, son kontrol listesi. Her madde koddaki rol, bayrak ve varyant adlarıyla karşılaştırıldı.
