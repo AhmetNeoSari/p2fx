@@ -1224,6 +1224,13 @@ def build_layout_lab(builder: DesignBuilder | None = None) -> tuple[DesignBuilde
     )
     for i, name in enumerate(("bar1", "bar2", "bar3")):
         ids[name] = b.add(page, "rect", name, bar, x=10 + i * 270, y=10, w=40, h=40, fills=dark)
+    # an absolute item of the flex row: out of the flow, keeps its box, over bar2 (top layer)
+    badge = ids["badge"] = b.add(
+        page, "rect", "badge", bar, x=290, y=5, w=30, h=50, fills=WHITE, layoutItemAbsolute=True
+    )
+    layers = page.shapes[bar]["shapes"]  # the last of `shapes` is the top layer (SPEC 2.3)
+    layers.remove(badge)
+    layers.append(badge)
     # flex column: a filling item and one aligned on its own (align-self)
     side = ids["side"] = b.add(
         page,

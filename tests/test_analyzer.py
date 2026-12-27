@@ -537,3 +537,100 @@ def test_outputs_are_not_in_the_default_request(tmp_path: Path) -> None:
     apply = next(a for a in _screen(analysis, "ControlPanel").actions if a.java_name == "apply")
     assert apply.kind is ir.ActionKind.BACKEND
     assert [f.name for f in apply.request] == ["setpoint"]  # not the pressure label
+
+
+def _labels_design(labels: list[tuple[str, str]]) -> DesignBuilder:
+    b = DesignBuilder()
+    f = b.file("Lab")
+    page = b.page(f, "Screens")
+    root = b.add(page, "frame", "screen:Lab", w=300, h=300, fills=WHITE)
+    for i, (name, text) in enumerate(labels):
+        b.add(
+            page, "text", name, root, x=10, y=10 + 30 * i, w=200, h=20, content=text_content(text)
+        )
+    return b
+
+
+def test_label_format_gives_the_field_type(tmp_path: Path) -> None:
+    # the maritime HMI sample: formatted labels without p2fx.yaml state crashed as Strings
+    analysis = _analyze(
+        _labels_design(
+            [
+                ("label:pressure {format=%.0f bar}", "154 bar"),
+                ("label:monitoredCount {format=%d / 8}", "8 / 8"),
+                ("label:elevation {format=%+.1f°}", "+18.0°"),
+                ("label:mode {format=%s}", "MANUAL"),
+                ("label:summary {format=%d OK / %d FAULTS}", "4 OK / 0 FAULTS"),
+            ]
+        ),
+        tmp_path,
+    )
+    fields = {f.java_name: f for f in _screen(analysis, "Lab").fields}
+    assert (fields["pressure"].kind, fields["pressure"].default) == (ir.FieldKind.DOUBLE, "154.0")
+    assert (fields["monitoredCount"].kind, fields["monitoredCount"].default) == (
+        ir.FieldKind.INTEGER,
+        "8",
+    )
+    assert fields["elevation"].default == "18.0"
+    assert fields["mode"].kind is ir.FieldKind.STRING
+    assert fields["summary"].kind is ir.FieldKind.STRING
+    problems = [d for d in analysis.diagnostics if d.code == "label-format"]
+    assert len(problems) == 1
+    assert "tek bir değer" in problems[0].message
+    assert problems[0].penpot
+
+
+def test_label_format_must_match_the_state_type(tmp_path: Path) -> None:
+    yaml_text = CONTROL_PANEL_YAML.replace("type: double", "type: String")
+    analysis = _analyze(build_control_panel(), tmp_path, yaml_text)
+    assert any("pressure" in e and "double bekliyor" in e for e in _errors(analysis))
+    # without p2fx.yaml the format alone makes it a double
+    fields = {
+        f.java_name: f
+        for f in _screen(_analyze(build_control_panel(), tmp_path), "ControlPanel").fields
+    }
+    assert fields["pressure"].kind is ir.FieldKind.DOUBLE
+
+
+def test_a_control_inside_a_control_is_reported(tmp_path: Path) -> None:
+    b = DesignBuilder()
+    f = b.file("Lab")
+    page = b.page(f, "Screens")
+    root = b.add(page, "frame", "screen:Lab", w=300, h=200, fills=WHITE)
+    row = b.add(page, "frame", "checkbox:monitorPump", root, x=10, y=10, w=280, h=40)
+    b.add(page, "text", "Caption", row, x=40, y=20, w=100, h=20, content=text_content("PUMP"))
+    status = b.add(page, "frame", "status:pump", row, x=200, y=15, w=80, h=30)
+    b.add(page, "text", "CLEAR", status, x=210, y=20, w=60, h=20, content=text_content("CLEAR"))
+    analysis = _analyze(b, tmp_path)
+    nested = [d for d in analysis.diagnostics if d.code == "control-in-control"]
+    assert len(nested) == 1
+    assert "'checkbox:monitorPump' içinde 'status:pump'" in nested[0].message
+
+
+def test_a_flow_from_a_dialog_is_not_the_start_screen(tmp_path: Path) -> None:
+    b = DesignBuilder()
+    f = b.file("Flows")
+    dialog, first, second = b.new_id(), b.new_id(), b.new_id()
+    flows = [{"id": b.new_id(), "name": "Flow", "startingFrame": s} for s in (dialog, second)]
+    page = b.page(f, "Screens", flows=flows)
+    names = {dialog: "dialog:Ask", first: "screen:First", second: "screen:Second"}
+    for sid, name in names.items():
+        b.add(page, "frame", name, w=300, h=300, fills=WHITE, id=sid)
+    analysis = _analyze(b, tmp_path)
+    assert analysis.design.project.start_screen == "Second"
+    page.extra["flows"] = flows[:1]  # only the dialog: the first screen wins
+    analysis = _analyze(b, tmp_path)
+    assert analysis.design.project.start_screen == "First"
+
+
+def test_text_that_changes_with_the_state_is_reported_once(tmp_path: Path) -> None:
+    b = build_control_panel()
+    assert "state-content" not in {d.code for d in _analyze(b, tmp_path).diagnostics}
+    components = b.files[0].pages[0]
+    for shape in list(components.shapes.values()):
+        if shape["name"].startswith("Pump, "):
+            word = shape["name"].removeprefix("Pump, ")
+            b.add(components, "text", word, shape["id"], content=text_content(word))
+    found = [d for d in _analyze(b, tmp_path).diagnostics if d.code == "state-content"]
+    assert len(found) == 1
+    assert "'Pump' bileşeninin yazısı" in found[0].message

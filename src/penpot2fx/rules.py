@@ -33,25 +33,32 @@ ADLANDIRMA
    ve camelCase olsun, ekran içinde tekrar etmesin; rol ile kimlik arasında ":" kullan.
    Roller: {_ROLE_LIST}, status, switch.
    Örnek: button:login, input:username, table:orders, label:totalAmount, status:pump.
+   Rol farklı olsa da kimlik farklı olsun: status:pump ve switch:pump birlikte olmaz;
+   status:pump ve switch:pumpSwitch olur. Java anahtar sözcüğü (int, class) kimlik olmaz.
 7. Değeri değişmeyen düz metin ve süslere rol verme.
 8. Hataların gösterileceği metni her ekranda ve diyalogda "label:errorMessage" yap.
 9. Değeri canlı değişen metinleri "label:kimlik {{format=...}}" olarak adlandır; biçim Java
    String.format kalıbıdır ("label:pressure {{format=%.1f bar}}"). Metnine örnek değer yaz.
-   Değişen metin tek stilli olsun (tek yazı tipi, boyut, renk).
+   Değişen metin tek stilli olsun (tek yazı tipi, boyut, renk). Biçimde tek değer olsun:
+   "%d OK / %d FAULT" yerine iki ayrı label kullan.
 
 KONTROLLER VE DURUMLAR
 10. Buton, giriş alanı, anahtar ve durum rozeti tek bir board olsun: arka planı board'un
     dolgusu, yazısı içindeki metin. Butonda en çok bir simge ve bir metin olsun; başka süs
     çizilmez. Giriş alanındaki metin yer tutucu (placeholder) olur.
+    Bir kontrolün içine başka kontrol koyma (checkbox içinde status gibi); yan yana koyup
+    rolsüz bir satır board'una al.
 11. Tekrarlanan parçaları bileşen yap ve ekranlarda bileşenin örneğini (instance) kullan.
 12. Etkileşim durumlarını "State" özelliğiyle varyant olarak çiz: State=Default, Hover,
     Pressed, Disabled, Focus. checkbox, toggle ve radio için seçili görünüşü ayrıca
-    "Checked=true / Checked=false" varyantıyla çiz. Radio düğmeleri aynı grupta ise
-    adlarına grup ver: "radio:modeAuto {{group=mode}}".
+    "Checked=true / Checked=false" varyantıyla çiz (State=Checked okunmaz).
+    Radio düğmeleri aynı grupta ise adlarına grup ver: "radio:modeAuto {{group=mode}}".
 13. Canlı durum göstergelerini "status:kimlik" yap (status:pump). Her durumu State
     özelliğiyle varyant olarak çiz: State=On, State=Off, State=Fault gibi; varyant adları
-    uygulamadaki durum değerleri olur. Basınca komut gönderecekse adına {{clickable}} ekle:
-    "status:pump {{clickable}}".
+    uygulamadaki durum değerleri olur. Default, Hover, Pressed, Disabled ve Focus durum
+    değeri sayılmaz; devre dışı cihaz için State=Offline kullan. Durumlar arasında yalnızca
+    kutunun dolgusu, kenarlığı ve yazı rengi değişir; değişen yazıyı yanına label olarak koy.
+    Basınca komut gönderecekse adına {{clickable}} ekle: "status:pump {{clickable}}".
 14. Kaydırmalı açma/kapama anahtarlarını "switch:kimlik" yap (switch:valve). State=On ve
     State=Off varyantlarını çiz; komut beklenirken görünüş için State=Pending ekle.
 15. Açılır listeyi "combo:kimlik" yap; görünen metin örnek bir seçim olsun. Seçenekler
@@ -60,7 +67,9 @@ KONTROLLER VE DURUMLAR
 TABLO VE LİSTE
 16. Tabloyu "table:kimlik" yap. İçinde alt alta satır board'ları olsun: ilk satır başlık,
     sonra 2-3 örnek satır. Her satırda hücre metinleri soldan sağa aynı kolon hizasında
-    dursun. Başlık metinleri kolon adı olur; satırlardaki metinler örnek veri olur.
+    dursun. Hücreleri doğrudan tablonun içine koyma; tablonun adını (başlık yazısı) ve
+    ayırıcı çizgileri tablonun dışına al. Başlık metinleri kolon adı olur;
+    satırlardaki metinler örnek veri olur.
 17. Listeyi "list:kimlik" yap. İlk satır bütün öğelerin şablonudur; değişen metinlerini
     "label:title", "label:detail" gibi adlandır. 1-2 örnek satır daha çizebilirsin.
     Satırların içine buton ya da giriş alanı koyma.

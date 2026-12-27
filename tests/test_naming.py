@@ -13,7 +13,7 @@ from penpot2fx.identifiers import (
     pascal_case,
 )
 from penpot2fx.javatypes import TypeError_, parse_type
-from penpot2fx.naming import Role, near_miss, parse_flags, parse_name
+from penpot2fx.naming import Role, format_value_type, near_miss, parse_flags, parse_name
 
 
 @pytest.mark.parametrize(
@@ -162,3 +162,24 @@ def test_enum_type_only_for_state() -> None:
 def test_bad_type_expressions(expr: str, message: str) -> None:
     with pytest.raises(TypeError_, match=message):
         parse_type(expr)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "value_type", "problem"),
+    [
+        ("%.1f bar", "double", None),
+        ("%05.1f°", "double", None),
+        ("%,.2f", "double", None),
+        ("%d / 8", "int", None),
+        ("100%% %d", "int", None),
+        ("%b", "boolean", None),
+        ("%s", "String", None),
+        ("%d OK / %d FAULTS", None, "tek bir değer"),
+        ("bar", None, "değerin yeri yok"),
+        ("%tY", None, "desteklenmiyor"),
+    ],
+)
+def test_label_format_value_type(pattern: str, value_type: str | None, problem: str | None) -> None:
+    found, message = format_value_type(pattern)
+    assert found == value_type
+    assert (message is None) if problem is None else (message is not None and problem in message)

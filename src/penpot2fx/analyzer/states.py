@@ -102,6 +102,40 @@ def _first_text_color(source: PenpotFile, page_id: str, root: Shape) -> ir.Color
     return None
 
 
+def lost_changes(package: Package, owner: PenpotFile, shape: Shape) -> tuple[str, list[str]]:
+    """What the state variants of a status or switch change that CSS states do not carry over:
+    (variant set id, Turkish descriptions). Only the box and its text colour follow a state."""
+    component = package.find_component(shape, owner)
+    if not component or not component.get("variantId"):
+        return "", []
+    source = package.file(str(shape.get("componentFile") or owner.id)) or owner
+    texts: set[tuple[str, ...]] = set()
+    boards: set[tuple[str, ...]] = set()
+    for record in source.components.values():
+        if record.get("variantId") != component["variantId"] or record.get("deleted"):
+            continue
+        page = source.page(str(record.get("mainInstancePage")))
+        main = page.shapes.get(str(record.get("mainInstanceId"))) if page else None
+        if page is None or main is None:
+            continue
+        inner = [s for s in page.walk(main) if s.id != main.id]
+        found = [convert.text(s, lambda code, message: None) for s in inner if s.type == "text"]
+        texts.add(tuple(t.plain.strip() for t in found if t))
+        boards.add(
+            tuple(
+                str([fill.get("fillColor") for fill in s.get("fills") or []])
+                for s in inner
+                if s.type == "frame"
+            )
+        )
+    lost = []
+    if len(texts) > 1:
+        lost.append("yazısı")
+    if len(boards) > 1:
+        lost.append("iç board'larının rengi")
+    return str(component["variantId"]), lost
+
+
 def state_styles(
     package: Package, owner: PenpotFile, shape: Shape, role: Role, report: convert.Report
 ) -> tuple[ir.StateStyle, ...]:

@@ -902,7 +902,9 @@ class _Generator:
             if vt.enum:
                 imports.add(f"{s.contract_package}.{vt.enum}")
                 enum = next(e for e in s.enums if e.name == vt.enum)
-                initial, emit = f"{vt.enum}.{enum.values[0]}", True
+                # the state the design shows, so the mock looks like the design
+                shown = prop.field.default if prop.field.default in enum.values else enum.values[0]
+                initial, emit = f"{vt.enum}.{shown}", True
                 enum_toggles[prop.name] = vt.enum
             elif vt.text in ("double", "float", "int", "long"):
                 zero = (
@@ -912,7 +914,7 @@ class _Generator:
                 )
                 initial, emit = zero[vt.text], True
             elif vt.text == "boolean":
-                initial, emit = "false", True
+                initial, emit = "true" if prop.field.default == "true" else "false", True
                 bool_toggles[prop.name] = True
             elif vt.text == "String":
                 initial, emit = '""', True

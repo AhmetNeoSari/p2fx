@@ -241,3 +241,21 @@ def test_action_names_reserved_by_the_api(
     err = capsys.readouterr().err
     assert f"'{name}' eylemi API'deki" in err
     assert not out.exists() or not any(out.iterdir())
+
+
+@pytest.mark.parametrize(("shown", "value"), [("On", "ON"), ("Fault", "FAULT"), ("Disabled", "ON")])
+def test_mock_starts_in_the_state_the_design_shows(tmp_path: Path, shown: str, value: str) -> None:
+    builder = build_control_panel()
+    design_file = builder.files[0]
+    by_state = {c["variantProperties"][0]["value"]: i for i, c in design_file.components.items()}
+    pump = next(
+        s for p in design_file.pages for s in p.shapes.values() if s["name"].startswith("status:")
+    )
+    pump["componentId"] = by_state[shown]
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "p2fx.yaml").write_text(CONTROL_PANEL_YAML, encoding="utf-8")
+    design = builder.write_v1(tmp_path / "panel.penpot")
+    assert main(["generate", str(design), "--out", str(out)]) == ExitCode.OK
+    mock = next(out.glob("mock-backend/**/MockControlPanelApi.java")).read_text(encoding="utf-8")
+    assert f"PumpState pump = PumpState.{value};" in mock

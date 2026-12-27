@@ -483,8 +483,16 @@ class _ScreenWriter:
                     child_element.attrs.append(("GridPane.columnSpan", str(cell.column_span)))
                 child_element.attrs += self.cell_alignment(node.layout, cell)
             children.append(child_element)
+        stacked = node.paint_reversed and any(c.sizing.absolute for c in drawn)
+        if stacked:
+            # the flow is the reverse of the paint order, and an absolute child overlaps it:
+            # the first child (Penpot's top layer) in front
+            for index, child_element in enumerate(children):
+                child_element.attrs.append(("viewOrder", str(index)))
         if kind in ("pane", "constraint", "grid"):
-            children = self.reading_order(drawn, children, cells)
+            children = self.reading_order(
+                drawn, children, cells, stacked=stacked, top_first=node.paint_reversed
+            )
         distributes = kind in ("hbox", "vbox") and self.distributes(node)
         if distributes:
             children = self.with_spacers(node, children)
@@ -499,10 +507,14 @@ class _ScreenWriter:
         nodes: tuple[ir.Node, ...],
         elements: list[_Element],
         cells: dict[str, ir.GridCell],
+        *,
+        stacked: bool = False,
+        top_first: bool = False,
     ) -> list[_Element]:
-        """Tab goes through children in their order, which in Penpot is the paint order.
-        With controls in two or more children, put them in reading order (grid cell, or
-        top then left) and keep the paint order with viewOrder (SPEC 5.3)."""
+        """Tab goes through children in their order, which in Penpot is the paint order
+        (`top_first`: reversed, as in a grid). With controls in two or more children, put
+        them in reading order (grid cell, or top then left) and keep the paint order with
+        viewOrder (SPEC 5.3); `stacked`: the elements already carry it."""
 
         def focusable(n: ir.Node) -> bool:
             return any(
@@ -523,9 +535,10 @@ class _ScreenWriter:
         order = sorted(range(len(nodes)), key=key)
         if order == list(range(len(nodes))):
             return elements
-        for index, element in enumerate(elements):
-            # a lower viewOrder is drawn on top: the last painted child gets the lowest
-            element.attrs.append(("viewOrder", str(-index)))
+        if not stacked:
+            for index, element in enumerate(elements):
+                # a lower viewOrder is drawn on top: the last painted child gets the lowest
+                element.attrs.append(("viewOrder", str(index if top_first else -index)))
         return [elements[i] for i in order]
 
     @property
@@ -734,10 +747,14 @@ class _ScreenWriter:
             return element
         if parent_kind in ("pane", "root", "constraint") or sizing.absolute:
             element.attrs += [("layoutX", fmt(rect.x)), ("layoutY", fmt(rect.y))]
-            if sizing.absolute and parent_kind not in ("pane", "root", "constraint"):
+            unmanaged = sizing.absolute and parent_kind not in ("pane", "root", "constraint")
+            if unmanaged:
                 element.attrs.append(("managed", "false"))
             if not is_shape:
                 element.attrs += self.size_attrs(node, "fix", "fix")
+                if unmanaged:
+                    # no parent sizes an unmanaged node: ViewSupport gives it its size
+                    element.attrs.append((f"{self.view_support}.absolute", "true"))
             return element
         if node.rotation:
             # Penpot lays out the rotated outline; a Group's bounds include its child's rotation
@@ -1295,6 +1312,13 @@ class _ScreenWriter:
         layout = node.layout
         if holder is None:
             display, gap = "GRAPHIC_ONLY", 0.0
+        elif isinstance(layout, ir.FlexLayout) and any(c.sizing.absolute for c in visible):
+            # icons placed by hand in a flex box: the flow order says nothing, the boxes do
+            sides = {_icon_side(icon.rect, holder.rect) for icon in icons}
+            if len(sides) > 1:
+                return None
+            display = sides.pop()
+            gap = _icon_gap(display, icons, holder.rect, layout)
         elif isinstance(layout, ir.FlexLayout) and not layout.wrap:
             index = visible.index(holder)
             before, after = visible[:index], visible[index + 1 :]
@@ -1816,9 +1840,18 @@ def _paint(props: list[tuple[str, str]]) -> list[tuple[str, str]]:
 
 
 def _text_of(node: ir.Node) -> ir.Node | None:
+    """A control's own text: the first text inside it, not one of a control nested in it."""
     if node.text is not None:
         return node
-    return next((n for n in node.walk()[1:] if n.text is not None and n.role is None), None)
+    stack = list(reversed(node.children))
+    while stack:
+        current = stack.pop()
+        if current.role is not None:
+            continue
+        if current.text is not None:
+            return current
+        stack.extend(reversed(current.children))
+    return None
 
 
 def _pos(vertical: str, horizontal: str) -> str:
@@ -1854,3 +1887,29 @@ def group_notes(notes: list[Note]) -> dict[tuple[str, int], list[str]]:
         if note.path not in grouped[(note.category, note.stage)]:
             grouped[(note.category, note.stage)].append(note.path)
     return dict(sorted(grouped.items(), key=lambda kv: (kv[0][1], kv[0][0])))
+
+
+def _icon_side(icon: ir.Rect, text: ir.Rect) -> str:
+    """contentDisplay of an icon from where it is drawn: above, below, or beside the text."""
+    if icon.y + icon.height <= text.y + 0.5:
+        return "TOP"
+    if icon.y >= text.y + text.height - 0.5:
+        return "BOTTOM"
+    return "LEFT" if icon.x + icon.width / 2 < text.x + text.width / 2 else "RIGHT"
+
+
+def _icon_gap(display: str, icons: list[ir.Node], text: ir.Rect, layout: ir.FlexLayout) -> float:
+    """The space between icons and text; a text box wider than its words gives none, so the
+    box's gap (or 8) stands in."""
+    if display == "TOP":
+        space = text.y - max(i.rect.y + i.rect.height for i in icons)
+    elif display == "BOTTOM":
+        space = min(i.rect.y for i in icons) - (text.y + text.height)
+    elif display == "LEFT":
+        space = text.x - max(i.rect.x + i.rect.width for i in icons)
+    else:
+        space = min(i.rect.x for i in icons) - (text.x + text.width)
+    if space > 0:
+        return space
+    gap = layout.column_gap if display in ("LEFT", "RIGHT") else layout.row_gap
+    return gap if gap > 0 else 8.0

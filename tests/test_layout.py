@@ -48,6 +48,7 @@ def lab_expected(width: float, height: float) -> dict[str, Box]:
         "bar1": Box(10, 10, 40, 40),
         "bar2": Box((width - 40) / 2, 10, 40, 40),
         "bar3": Box(width - 50, 10, 40, 40),
+        "badge": Box(290, 5, 30, 50),  # absolute: JavaFX does not size it (ViewSupport.absolute)
         "side": Box(0, 60, 100, 340 + dh),
         "fillbar": Box(10, 70, 80, 30),
         "selfend": Box(50, 110, 40, 40),

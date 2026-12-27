@@ -296,14 +296,17 @@ def padding(raw: Any, padding_type: Any) -> ir.Padding:
     return ir.Padding(p1, p2, p3, p4)
 
 
+def reverses_children(shape: Shape) -> bool:
+    """Whether the IR lists the children in reverse of Penpot's `shapes` (paint) order."""
+    if shape.layout == "flex":
+        return shape.get("layoutFlexDir", "row") in ("row", "column")
+    return shape.layout == "grid"
+
+
 def ordered_children(shape: Shape, page: Page) -> list[Shape]:
-    """Children in IR order: flex row/column reverse Penpot's `shapes` (SPEC 2.3)."""
+    """Children in IR order: flex row/column and grid reverse Penpot's `shapes` (SPEC 2.3)."""
     children = page.children(shape)
-    if shape.layout == "flex" and shape.get("layoutFlexDir", "row") in ("row", "column"):
-        return list(reversed(children))
-    if shape.layout == "grid":
-        return list(reversed(children))
-    return children
+    return list(reversed(children)) if reverses_children(shape) else children
 
 
 def layout(shape: Shape, report: Report) -> ir.FlexLayout | ir.GridLayout | None:

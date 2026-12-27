@@ -234,6 +234,10 @@ def test_generated_code_fills_and_draws_the_rows(generated: Path) -> None:
     assert main(["diff", str(generated.parent / "data.penpot"), "--out", str(generated)]) == 0
 
 
+# the default 400 ms can pass before a busy machine looks at the loading state
+SLOW_MOCK = "-Dapp.mock.delay=2000"
+
+
 @pytest.mark.java
 @pytest.mark.slow
 def test_the_mock_fills_the_table_and_the_list(tmp_path: Path, jdk: Path) -> None:  # noqa: F811
@@ -242,7 +246,7 @@ def test_the_mock_fills_the_table_and_the_list(tmp_path: Path, jdk: Path) -> Non
     classpath = _generate_and_build(
         jdk, design, tmp_path / "data", DATA_YAML, extra=("DataCheck.java",)
     )
-    out = _run(jdk, classpath, "DataCheck", str(tmp_path / "data.png"))
+    out = _run(jdk, classpath, "DataCheck", str(tmp_path / "data.png"), props=(SLOW_MOCK,))
     lines = [line for line in out.splitlines() if line.split(" ")[0].isupper()]
     assert lines == [
         "LOADING true",  # the mock answers after a delay
@@ -288,7 +292,9 @@ def test_every_state_shows_without_a_backend(tmp_path: Path, jdk: Path) -> None:
     )
 
     def run(prop: str) -> list[str]:
-        out = _run(jdk, classpath, "DataCheck", str(tmp_path / "s.png"), "states", props=(prop,))
+        out = _run(
+            jdk, classpath, "DataCheck", str(tmp_path / "s.png"), "states", props=(prop, SLOW_MOCK)
+        )
         return [line for line in out.splitlines() if line.split(" ")[0].isupper()]
 
     loading = [
@@ -352,3 +358,24 @@ def test_live_rows_change_in_the_application(tmp_path: Path, jdk: Path) -> None:
         # replaceAll, 1000 adds, remove, set, insert, an index past the end: in order
         "FEED 1002 [B, x, r0] r999 handovers=true",
     ]
+
+
+def test_table_cells_without_row_boards_are_reported(tmp_path: Path) -> None:
+    b = DesignBuilder()
+    f = b.file("Loose")
+    page = b.page(f, "Screens")
+    screen = b.add(page, "frame", "screen:Main", w=400, h=300)
+    loose = b.add(page, "frame", "table:loose", screen, x=0, y=0, w=200, h=90)
+    b.add(page, "text", "Title", loose, x=4, y=0, w=190, h=18, content=text_content("Title"))
+    rowed = b.add(page, "frame", "table:rowed", screen, x=0, y=100, w=200, h=90)
+    for row, values in enumerate((("Ad", "Yaş"), ("Ece", "30"))):
+        board = b.add(page, "frame", "row", rowed, x=0, y=100 + 30 * row, w=200, h=30)
+        for col, value in enumerate(values):
+            b.add(page, "text", value, loose, x=100 * col + 4, y=30 * row + 26, w=90, h=18,
+                  content=text_content(value))  # fmt: skip
+            b.add(page, "text", value, board, x=100 * col + 4, y=106 + 30 * row, w=90, h=18,
+                  content=text_content(value))  # fmt: skip
+    analysis = _analysis(b, tmp_path, "project:\n  package: com.example.loose\n")
+    found = [d for d in analysis.diagnostics if d.code == "cells-without-row"]
+    assert len(found) == 1
+    assert "table:loose" in found[0].message

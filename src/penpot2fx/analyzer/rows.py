@@ -36,6 +36,7 @@ class Rows:
     row_ids: list[str] = field(default_factory=list)
     samples: list[tuple[str, ...]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)  # Turkish, for the report
+    loose_cells: bool = False  # cells drawn straight in the table, without row boards
 
 
 def _texts(node: ir.Node, x0: float = 0.0, y0: float = 0.0) -> list[_Text]:
@@ -69,6 +70,15 @@ def _side_by_side(rows: list[ir.Node]) -> bool:
     )
 
 
+def _loose_cells(rows: list[ir.Node]) -> bool:
+    """Whether two texts right under the table stand side by side: a row without a board."""
+    texts = sorted((r.rect for r in rows if r.text is not None), key=lambda r: (r.y, r.x))
+    return any(
+        b.y < a.y + a.height / 2 and (b.x >= a.x + a.width - 0.5 or a.x >= b.x + b.width - 0.5)
+        for a, b in pairwise(texts)
+    )
+
+
 def _cell_texts(row: ir.Node) -> list[_Text]:
     if row.text is not None:
         return [_Text(row, row.rect.x, row.rect.y)]
@@ -93,6 +103,7 @@ def table(node: ir.Node) -> Rows:
     rows = _rows(node)
     if _side_by_side(rows):
         return _table_by_columns(node, sorted(rows, key=lambda r: r.rect.x))
+    out.loose_cells = _loose_cells(rows)
     rows.sort(key=lambda r: (r.rect.y, r.rect.x))
     if not rows:
         out.notes.append("tabloda başlık satırı yok; tek kolon üretildi")

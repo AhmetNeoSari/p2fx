@@ -58,6 +58,35 @@ ROLE_FLAGS: Final[dict[Role, frozenset[str]]] = {
 
 RESERVED_IDS: Final[dict[str, Role]] = {"errorMessage": Role.LABEL}
 
+# java.util.Formatter conversion -> the value type a label's {format=...} binds to
+_FORMAT_SPEC: Final = re.compile(r"%(?:\d+\$)?[-#+ 0,(<]*\d*(?:\.\d+)?([tT]?[a-zA-Z%])")
+FORMAT_VALUE_TYPES: Final = {
+    **dict.fromkeys("feEgGaA", "double"),
+    **dict.fromkeys("doxX", "int"),
+    **dict.fromkeys("bB", "boolean"),
+    **dict.fromkeys("sS", "String"),
+}
+# configured state types each conversion accepts
+FORMAT_COMPATIBLE: Final = {
+    "double": frozenset({"double", "float"}),
+    "int": frozenset({"int", "long"}),
+    "boolean": frozenset({"boolean"}),
+}
+
+
+def format_value_type(pattern: str) -> tuple[str | None, str | None]:
+    """The value type a label format binds to, or a Turkish problem: (type, problem)."""
+    conversions = [c for c in _FORMAT_SPEC.findall(pattern) if c not in ("%", "n")]
+    if not conversions:
+        return None, "biçimde değerin yeri yok (%s, %d ya da %.1f gibi)"
+    if len(conversions) > 1:
+        return None, "biçimde tek bir değer olmalı; etiket yalnızca bir değer gösterir"
+    value_type = FORMAT_VALUE_TYPES.get(conversions[0])
+    if value_type is None:
+        return None, f"'%{conversions[0]}' biçimi desteklenmiyor (%s, %d, %f, %b kullanın)"
+    return value_type, None
+
+
 _ROLE_VALUES: Final = {r.value for r in Role}
 _ID: Final = r"[^\W\d][\w-]*"
 _FLAGS: Final = r"(?:\s*\{(?P<flags>[^{}]*)\})?"

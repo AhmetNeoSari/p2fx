@@ -356,6 +356,38 @@ public final class ViewSupport {
         return value instanceof Double ? (Double) value : 0;
     }
 
+    private static final String ABSOLUTE = "p2fx-absolute";
+
+    /**
+     * FXML: {@code ViewSupport.absolute="true"}. A Penpot "absolute" item of a flex box keeps
+     * its designed place ({@code layoutX/layoutY}) and stays out of the box's flow, so it is
+     * unmanaged; JavaFX never sizes an unmanaged node. It takes its preferred size here, and
+     * again whenever its size limits change.
+     */
+    public static void setAbsolute(Node node, boolean absolute) {
+        node.getProperties().put(ABSOLUTE, absolute);
+        node.setManaged(!absolute);
+        if (!absolute) {
+            return;
+        }
+        node.autosize();
+        node.sceneProperty().addListener((observable, before, now) -> node.autosize());
+        if (node instanceof Region) {
+            Region region = (Region) node;
+            javafx.beans.InvalidationListener fit = observable -> node.autosize();
+            region.minWidthProperty().addListener(fit);
+            region.prefWidthProperty().addListener(fit);
+            region.maxWidthProperty().addListener(fit);
+            region.minHeightProperty().addListener(fit);
+            region.prefHeightProperty().addListener(fit);
+            region.maxHeightProperty().addListener(fit);
+        }
+    }
+
+    public static boolean isAbsolute(Node node) {
+        return Boolean.TRUE.equals(node.getProperties().get(ABSOLUTE));
+    }
+
     private static double textHeight(Font font, String text) {
         Text probe = new Text(text);
         probe.setFont(font);

@@ -575,14 +575,18 @@ class _Builder:
                 ir.FieldKind.SELECTION: JType("String", "String"),
                 ir.FieldKind.BOOLEAN: JType("boolean", "Boolean", primitive=True),
                 ir.FieldKind.DOUBLE: JType("double", "Double", primitive=True),
+                ir.FieldKind.INTEGER: JType("int", "Integer", primitive=True),
                 ir.FieldKind.DATE: JType("LocalDate", "LocalDate", ("java.time.LocalDate",)),
                 ir.FieldKind.URI: JType("URI", "URI", ("java.net.URI",)),
             }[spec.kind]
             if value.text in _PRIMITIVE_PROPERTY:
                 declared, impl, _, _, zero = _PRIMITIVE_PROPERTY[value.text]
                 initial = zero
-                if spec.role is Role.LABEL:
+                if spec.role is Role.LABEL and value.text == "String":
                     initial = f"text({java_string(label_key(js, spec.java_name))})"
+                elif spec.role is Role.LABEL:
+                    # a formatted number or flag starts at the design's example value
+                    initial = spec.default or zero
                 elif spec.kind is ir.FieldKind.DOUBLE and spec.default not in ("", "0"):
                     initial = spec.default
             else:

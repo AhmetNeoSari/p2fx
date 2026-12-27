@@ -10,7 +10,7 @@ import pytest
 from penpot2fx.cli import main
 from penpot2fx.errors import ExitCode
 from penpot2fx.generators.fxml import short_hash
-from penpot_factory import LAB_YAML, WHITE, DesignBuilder, build_layout_lab
+from penpot_factory import LAB_YAML, WHITE, DesignBuilder, build_layout_lab, text_content
 
 VIEW = "frontend/src/main/generated-resources/com/example/lab/frontend/lab/LabView.fxml"
 
@@ -177,3 +177,88 @@ def test_hidden_absolute_item_has_each_attribute_once(tmp_path: Path) -> None:
     )
     b.add(page, "rect", "ghost", root, x=5, y=5, w=10, h=10, hidden=True, layoutItemAbsolute=True)
     _generate(tmp_path, b)  # ElementTree refuses a repeated attribute
+
+
+def test_absolute_flex_item_is_sized_and_stacked(lab: tuple[ET.Element, dict[str, str]]) -> None:
+    view, ids = lab
+    badge = _find(view, ids["badge"])
+    assert badge.get("managed") == "false"
+    assert badge.get("ViewSupport.absolute") == "true"  # JavaFX never sizes unmanaged nodes
+    # the flow is the reverse of Penpot's layers: viewOrder puts the top layer back in front
+    orders = {name: _find(view, ids[name]).get("viewOrder") for name in ("badge", "bar2", "bar1")}
+    assert orders == {"badge": "0", "bar1": "1", "bar2": "2"}
+    # a box without absolute items keeps the plain order
+    assert _find(view, ids["fillbar"]).get("viewOrder") is None
+
+
+def _hand_placed_controls() -> DesignBuilder:
+    """Controls drawn by a design AI: flex boards whose children are all absolute."""
+    b = DesignBuilder()
+    f = b.file("Lab")
+    page = b.page(f, "Screens")
+    root = b.add(page, "frame", "screen:Lab", w=400, h=300, fills=WHITE)
+    flex = {"layout": "flex", "layoutFlexDir": "row"}
+    button = b.add(page, "frame", "button:check", root, x=10, y=10, w=300, h=44, **flex)
+    # the text box spans the whole button; the icon sits left of the centred words
+    b.add(page, "rect", "icon", button, x=100, y=24, w=16, h=16, layoutItemAbsolute=True)
+    b.add(
+        page,
+        "text",
+        "CHECK",
+        button,
+        x=30,
+        y=19,
+        w=280,
+        h=26,
+        content=text_content("CHECK"),
+        layoutItemAbsolute=True,
+    )
+    link = b.add(page, "frame", "link:status", root, x=10, y=70, w=110, h=100, **flex)
+    b.add(page, "rect", "glyph", link, x=52, y=90, w=25, h=20, layoutItemAbsolute=True)
+    b.add(
+        page,
+        "text",
+        "STATUS",
+        link,
+        x=10,
+        y=130,
+        w=110,
+        h=25,
+        content=text_content("STATUS"),
+        layoutItemAbsolute=True,
+    )
+    row = b.add(page, "frame", "checkbox:monitorPump", root, x=10, y=200, w=380, h=40, **flex)
+    b.add(
+        page,
+        "text",
+        "Caption",
+        row,
+        x=40,
+        y=208,
+        w=200,
+        h=24,
+        content=text_content("PUMP"),
+        layoutItemAbsolute=True,
+    )
+    status = b.add(page, "frame", "status:pump", row, x=280, y=205, w=100, h=30, **flex)
+    b.add(page, "text", "CLEAR", status, x=290, y=208, w=80, h=24, content=text_content("CLEAR"))
+    return b
+
+
+def test_hand_placed_icons_go_where_they_are_drawn(tmp_path: Path) -> None:
+    view = _generate(tmp_path, _hand_placed_controls())
+    by_id = {e.get("{http://javafx.com/fxml/1}id"): e for e in view.iter()}
+    # the flow order (text first) would put them right and below
+    assert by_id["check"].get("contentDisplay") == "LEFT"
+    assert by_id["status"].get("contentDisplay") == "TOP"
+    assert by_id["status"].get("graphicTextGap") == "20"  # 130 - (90 + 20)
+
+
+def test_a_control_takes_its_own_text_not_a_nested_one(tmp_path: Path) -> None:
+    design = _hand_placed_controls().write_v1(tmp_path / "lab.penpot")
+    out = tmp_path / "lab"
+    out.mkdir()
+    (out / "p2fx.yaml").write_text(LAB_YAML, encoding="utf-8")
+    assert main(["generate", str(design), "--out", str(out)]) == ExitCode.OK
+    messages = next(out.rglob("messages.properties")).read_text(encoding="utf-8")
+    assert "lab.monitorPump.text=PUMP" in messages

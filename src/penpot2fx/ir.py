@@ -247,6 +247,9 @@ class Node:
     variant: tuple[tuple[str, str], ...] = ()
     states: tuple[StateStyle, ...] = ()  # controls only, sorted by pseudo-class
     include: str | None = None  # an include occurrence: the part's name; no children here
+    # children are in flow order, the reverse of Penpot's paint order (flex row/column, grid):
+    # overlapping children must be stacked back (fxml: viewOrder)
+    paint_reversed: bool = False
     children: tuple[Node, ...] = ()
 
     def walk(self) -> tuple[Node, ...]:
@@ -263,6 +266,7 @@ class FieldKind(StrEnum):
     STRING = "string"
     BOOLEAN = "boolean"
     DOUBLE = "double"
+    INTEGER = "integer"  # a label with an integer {format=%d}
     DATE = "date"
     URI = "uri"
     SELECTION = "selection"  # radio group

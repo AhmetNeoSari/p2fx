@@ -6,6 +6,7 @@ applied; lint reports them as suggestions.
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
@@ -23,10 +24,12 @@ from penpot2fx.model import Package, Page, PenpotFile, Shape
 from penpot2fx.naming import (
     CLICKABLE_ROLES,
     CONTAINER_ROLES,
+    FORMAT_COMPATIBLE,
     RESERVED_IDS,
     SCREEN_ROLES,
     TEXT_INPUT_ROLES,
     Role,
+    format_value_type,
     parse_name,
 )
 from penpot2fx.reader import read_objects
@@ -42,6 +45,30 @@ INTERACTION_STATES: Final = frozenset({"default", "hover", "pressed", "disabled"
 OUTPUT_ROLES: Final = frozenset({Role.LABEL, Role.PROGRESS, Role.IMAGE})
 ROW_ROLES: Final = frozenset({Role.LIST, Role.TABLE})  # rows drawn from the design
 STATE_PROPERTY_NAMES: Final = frozenset({"state", "status", "durum"})
+# roles drawn as one JavaFX control: another control inside them is lost
+HOLDING_ROLES: Final = frozenset(
+    {
+        Role.BUTTON,
+        Role.LINK,
+        Role.CHECKBOX,
+        Role.TOGGLE,
+        Role.RADIO,
+        Role.STATUS,
+        Role.SWITCH,
+        Role.INPUT,
+        Role.PASSWORD,
+        Role.TEXTAREA,
+        Role.COMBO,
+        Role.DATE,
+        Role.SLIDER,
+        Role.PROGRESS,
+    }
+)
+LABEL_KINDS: Final = {
+    "double": ir.FieldKind.DOUBLE,
+    "int": ir.FieldKind.INTEGER,
+    "boolean": ir.FieldKind.BOOLEAN,
+}
 VALUE_KINDS: Final = {
     ir.FieldKind.STRING: "String",
     ir.FieldKind.BOOLEAN: "boolean",
@@ -145,6 +172,7 @@ class _Analyzer:
         self.screen_names: dict[str, str] = {}  # penpot board id -> screen name
         self.screen_aliases: dict[str, str] = {}  # ident / board name / java name -> screen name
         self.user_types: set[str] = set(self.config.types)
+        self.checked_variants: set[str] = set()  # sets reported by _check_state_content
         self.row_types: list[ir.TypeSpec] = []  # made from designed tables and lists
         self.pins: dict[str, str] = {}
         self.accept_renames = False
@@ -481,6 +509,7 @@ class _Analyzer:
             ),
             include=include,
             children=children,
+            paint_reversed=bool(children) and convert.reverses_children(shape),
         )
         if assignment and not in_rows:
             ctx.controls.append(_Control(node, assignment, shape, form))
@@ -568,6 +597,87 @@ class _Analyzer:
             jtype = JavaType("String")
         return jtype, (cfg.update if cfg else "event"), (cfg.maxRate if cfg else 30)
 
+    def _check_nested_controls(self, ctx: _ScreenContext) -> None:
+        """A JavaFX control cannot hold another control: the inner one is not drawn."""
+        by_id = {c.node.id: c for c in ctx.controls}
+        for outer in ctx.controls:
+            if outer.assignment.role not in HOLDING_ROLES:
+                continue
+            for inner_node in outer.node.walk()[1:]:
+                inner = by_id.get(inner_node.id)
+                if inner is None or inner.assignment.role is Role.LABEL:
+                    continue
+                self.diagnostics.warn(
+                    "control-in-control",
+                    f"'{ctx.name}' ekranında '{outer.assignment.role}:{outer.assignment.ident}' "
+                    f"içinde '{inner.assignment.role}:{inner.assignment.ident}' var; JavaFX bir "
+                    "kontrolün içine başka kontrol koyamaz, içteki çizilmez",
+                    ctx.page.describe(inner.shape),
+                    hint="ikisini yan yana koyun ve rolsüz bir satır board'una alın",
+                    shape_id=inner.shape.id,
+                    penpot=True,
+                )
+
+    def _check_state_content(self, ctx: _ScreenContext) -> None:
+        """Inner changes between the state variants of a status or switch are not converted."""
+        for control in ctx.controls:
+            role = control.assignment.role
+            if role not in (Role.STATUS, Role.SWITCH):
+                continue
+            variants, lost = states.lost_changes(self.package, self.file, control.shape)
+            if not lost or variants in self.checked_variants:
+                continue
+            self.checked_variants.add(variants)
+            self.diagnostics.warn(
+                "state-content",
+                f"'{control.node.component}' bileşeninin {' ve '.join(lost)} duruma göre "
+                "değişiyor; uygulamada yalnızca zemin, kenarlık ve yazı rengi değişir, içerik "
+                "çizilen örnekteki gibi kalır",
+                ctx.page.describe(control.shape),
+                hint="durumu kutunun kendi dolgusu ve yazı rengiyle gösterin; değişen yazı için "
+                "yanına 'label:kimlik' koyun",
+                shape_id=control.shape.id,
+                penpot=True,
+            )
+
+    def _format_type(self, ctx: _ScreenContext, control: _Control, name: str) -> str | None:
+        """The value type of a label's {format=...}; None without one (or when it is wrong)."""
+        pattern = control.assignment.flag("format")
+        if not pattern:
+            return None
+        value_type, problem = format_value_type(pattern)
+        if problem:
+            self.diagnostics.error(
+                "label-format",
+                f"'{ctx.name}' ekranında 'label:{name}' biçimi '{pattern}': {problem}",
+                ctx.page.describe(control.shape),
+                hint="biçimde tek bir Java String.format değeri olsun: {format=%.1f bar}",
+                shape_id=control.shape.id,
+                penpot=True,
+            )
+        return value_type
+
+    def _check_format_type(
+        self,
+        ctx: _ScreenContext,
+        control: _Control,
+        name: str,
+        value_type: str | None,
+        jtype: JavaType,
+    ) -> None:
+        accepted = FORMAT_COMPATIBLE.get(value_type or "")
+        if accepted is None or jtype.render() in accepted:
+            return
+        self._yaml_error(
+            f"{ctx.name}.state.{name}: tip '{jtype.render()}', ama tasarımdaki biçim "
+            f"'{control.assignment.flag('format')}' bir {value_type} bekliyor",
+            "screens",
+            ctx.key,
+            "state",
+            name,
+            "type",
+        )
+
     def _variant_enum(self, shape: Shape) -> str | None:
         component = self.package.find_component(shape, self.file)
         if not component or not component.get("variantId"):
@@ -622,8 +732,10 @@ class _Analyzer:
             elif role is Role.LABEL:
                 if name in RESERVED_IDS:
                     continue
+                value_type = self._format_type(ctx, control, name)
                 if name in ctx.config.state:
-                    jtype, update, rate = self._state_type(ctx, name, "String")
+                    jtype, update, rate = self._state_type(ctx, name, value_type or "String")
+                    self._check_format_type(ctx, control, name, value_type, jtype)
                     fields.append(
                         ir.FieldSpec(
                             name,
@@ -636,6 +748,16 @@ class _Analyzer:
                             rate,
                         )
                     )
+                elif value_type in LABEL_KINDS:
+                    fields.append(
+                        ir.FieldSpec(
+                            name,
+                            LABEL_KINDS[value_type],
+                            role,
+                            (node.id,),
+                            default=_sample_number(_plain_text(node), value_type),
+                        )
+                    )
                 else:
                     fields.append(
                         ir.FieldSpec(
@@ -645,9 +767,12 @@ class _Analyzer:
             elif role is Role.STATUS:
                 default = self._variant_enum(control.shape) or "enum[ON, OFF]"
                 jtype, update, rate = self._state_type(ctx, name, default)
+                drawn = constant_case(_drawn_state(node), fallback="")
+                if drawn not in jtype.enum_values:
+                    drawn = ""
                 fields.append(
                     ir.FieldSpec(
-                        name, ir.FieldKind.STATE, role, (node.id,), "", jtype, update, rate
+                        name, ir.FieldKind.STATE, role, (node.id,), drawn, jtype, update, rate
                     )
                 )
                 if control.assignment.flag("clickable") or name in ctx.config.actions:
@@ -665,9 +790,10 @@ class _Analyzer:
                         "type",
                     )
                     jtype = JavaType("boolean")
+                drawn = "true" if states.fold(_drawn_state(node)) in states.TRUE_WORDS else ""
                 fields.append(
                     ir.FieldSpec(
-                        name, ir.FieldKind.STATE, role, (node.id,), "", jtype, update, rate
+                        name, ir.FieldKind.STATE, role, (node.id,), drawn, jtype, update, rate
                     )
                 )
                 clickables.append(control)
@@ -917,6 +1043,17 @@ class _Analyzer:
             if role is Role.LIST
             else rows.combo(node)
         )
+        if found.loose_cells:
+            self.diagnostics.warn(
+                "cells-without-row",
+                f"'{ctx.name}' ekranında '{role}:{name}' içindeki metinler satır board'larına "
+                "alınmamış; her metin ayrı bir satır olur ve kolonlar kaybolur",
+                where,
+                hint="başlığı ve her satırı kendi board'una koyun; tablonun adını (başlık "
+                "yazısı) tablonun dışına alın",
+                shape_id=node.id,
+                penpot=True,
+            )
         for message in found.notes:
             self.diagnostics.info(
                 "collection-design", f"'{name}': {message}", where, shape_id=node.id, penpot=True
@@ -1287,6 +1424,8 @@ class _Analyzer:
         root = self._node(page, board, None, ctx, None)
         fields, actions = self._fields_and_actions(ctx)
         self._check_members(ctx, fields, actions)
+        self._check_nested_controls(ctx)
+        self._check_state_content(ctx)
         load, fields = self._load(ctx, fields)
         if any(
             a.kind in (ir.ActionKind.BACKEND, ir.ActionKind.COMMAND) for a in actions
@@ -1372,13 +1511,15 @@ class _Analyzer:
             self._yaml_error(
                 f"project.startScreen: '{start}' adlı ekran yok", "project", "startScreen"
             )
-        for page in self.file.pages:
-            for flow in page.flows:
-                name = self.screen_names.get(str(flow.get("startingFrame")))
-                if name:
-                    return name
-        regular = [s for s in screens if not s.dialog and not s.part]
-        return (regular or screens)[0].name if screens else "Main"
+        flows = [
+            self.screen_names.get(str(flow.get("startingFrame")))
+            for page in self.file.pages
+            for flow in page.flows
+        ]
+        regular = [s.name for s in screens if not s.dialog and not s.part]
+        # Penpot starts a flow at any board with a link, dialogs too: prefer a real screen
+        candidates = [n for n in flows if n in regular] or regular or [n for n in flows if n]
+        return candidates[0] if candidates else screens[0].name if screens else "Main"
 
     def _accepted(self, board_id: str, screen: bool) -> dict[str, str]:
         """Old Java names of one screen p2fx.yaml may still use -> new name."""
@@ -1547,6 +1688,24 @@ def _is_auto_named(shape: Shape) -> bool:
     """Penpot names text layers after their content; such a name is not a role."""
     content = "".join(str(n.get("text", "")) for n in iter_text_nodes(shape.get("content")))
     return bool(content.strip()) and " ".join(content.split()) == " ".join(shape.name.split())
+
+
+def _sample_number(text: str, value_type: str) -> str:
+    """The design's example value as a Java literal ("154 bar" -> 154.0); "" without one."""
+    if value_type == "boolean":
+        return "true" if states.fold(text) in states.TRUE_WORDS else "false"
+    match = re.search(r"[-+]?\d+(?:[.,]\d+)?", text)
+    if not match:
+        return ""
+    number = float(match.group().replace(",", "."))
+    if value_type == "int":
+        return str(int(number))
+    return repr(number)
+
+
+def _drawn_state(node: ir.Node) -> str:
+    """The State value of the variant the design shows; "" when there is none."""
+    return next((v for k, v in node.variant if k.lower() in STATE_PROPERTY_NAMES), "")
 
 
 def _plain_text(node: ir.Node) -> str:
